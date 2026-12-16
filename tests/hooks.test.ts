@@ -68,6 +68,36 @@ describe('opt-in Codex integration', () => {
     expect(planChanges(false)).toEqual([]);
   });
 
+  it('leaves equivalent hooks in place after Codex serializes them', () => {
+    applyChanges(planChanges(true));
+    const config = JSON.parse(read('hooks.json'));
+    const { type, command, async, timeout } = config.hooks.Stop[0].hooks[0];
+    const stop = { matcher: '', hooks: [{ async, command, timeout, type }] };
+    const other = { hooks: [{ type: 'command', command: 'other-hook' }] };
+    config.hooks.Stop = [stop, other];
+    config.hooks.SessionEnd[0].matcher = '';
+    const source = JSON.stringify(config);
+    writeFileSync(path('hooks.json'), source);
+
+    expect(planChanges(true)).toEqual([]);
+    expect(read('hooks.json')).toBe(source);
+
+    // A real repair must leave the other events and their ordering intact.
+    config.hooks.PreToolUse[0].matcher = 'Bash';
+    config.hooks.PostToolUse.push(config.hooks.PostToolUse[0]);
+    config.hooks.SessionStart[0].hooks[0].command = 'old --acc-codex-hook';
+    config.hooks.SessionEnd[0].hooks[0].async = true;
+    writeFileSync(path('hooks.json'), JSON.stringify(config));
+    applyChanges(planChanges(true));
+    const { hooks } = JSON.parse(read('hooks.json'));
+    expect(hooks.Stop).toEqual([stop, other]);
+    expect(hooks.PreToolUse[0].matcher).toBeUndefined();
+    expect(hooks.PostToolUse).toHaveLength(1);
+    expect(hooks.SessionStart[0].hooks[0].command).toBe(command);
+    expect(hooks.SessionEnd[0].hooks[0].async).toBe(false);
+    expect(planChanges(true)).toEqual([]);
+  });
+
   it('honors a nonempty AGENTS.override.md and leaves tracking disabled before install', () => {
     writeFileSync(path('AGENTS.override.md'), 'Existing override');
     expect(getTrackingStatus().hooksInstalled).toBe(false);

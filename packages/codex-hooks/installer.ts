@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, unlinkSync, writeFileSy
 import { createRequire } from 'node:module';
 import { basename, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { stringify } from 'smol-toml';
 import { resolveDataDir } from '../tracker/database';
 import {
@@ -75,26 +76,33 @@ function editBlock(source: string, [begin, end]: readonly [string, string], text
 
 function editHooks(source: string, command?: string) {
   const config = parseHooks(source);
-  const original = JSON.stringify(config);
   let changed = false;
   for (const event of hookEvents) {
     const groups = config.hooks[event] ?? [];
+    const managed = groups.filter((group) => group.hooks.some(isTrackerHook));
+    if (!command && !managed.length) continue;
+    // SessionEnd is always synchronous. Other telemetry cannot influence Codex.
+    const handler = { type: 'command', command, async: event !== 'SessionEnd', timeout: 3 };
+    // Codex can reorder keys and serialize a missing matcher as an empty string.
+    if (
+      command &&
+      managed.length === 1 &&
+      (isDeepStrictEqual(managed[0], { hooks: [handler] }) ||
+        isDeepStrictEqual(managed[0], { matcher: '', hooks: [handler] }))
+    )
+      continue;
+
+    changed = true;
     const kept = groups.flatMap((group) => {
       const hooks = group.hooks.filter((handler) => !isTrackerHook(handler));
       if (hooks.length === group.hooks.length) return [group];
-      changed = true;
       return hooks.length ? [{ ...group, hooks }] : [];
     });
-    if (command) {
-      // SessionEnd is always synchronous. Other telemetry cannot influence Codex.
-      const handler = { type: 'command', command, async: event !== 'SessionEnd', timeout: 3 };
-      kept.push({ hooks: [handler] });
-    }
+    if (command) kept.push({ hooks: [handler] });
     if (kept.length) config.hooks[event] = kept;
     else if (groups.length) delete config.hooks[event];
   }
-  if ((!changed && !command) || original === JSON.stringify(config)) return source;
-  return JSON.stringify(config, null, 2) + '\n';
+  return changed ? JSON.stringify(config, null, 2) + '\n' : source;
 }
 
 type Change = { path: string; before: string; after: string; existed: boolean };
