@@ -1,4 +1,4 @@
-import { withGitHubDefault, withGitHubName } from '@/domain/github';
+import { githubAccess, withGitHubDefault, withGitHubName } from '@/domain/github';
 import { summarizeProduction } from '@/domain/production';
 import type { RemoteClient, RemoteConnections, RemoteState } from '@/domain/remote';
 import { referenceTime as now } from './example';
@@ -121,7 +121,12 @@ export function exampleRemote(
       }
       const values = Object.values(remotes);
       return {
-        remotes: { ...remotes },
+        remotes: Object.fromEntries(
+          Object.entries(remotes).map(([id, state]) => [
+            id,
+            { ...state, githubAccess: githubAccess(settings, state) },
+          ]),
+        ),
         summary: values.some((v) => v.config)
           ? {
               ...summarizeProduction(values.map((v) => v.deployment?.status ?? 'unknown')),

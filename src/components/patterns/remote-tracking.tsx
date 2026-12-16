@@ -4,7 +4,7 @@ import { Button } from '@/components/ui';
 import type { RemoteAction, RemoteClient, RemoteDetails, RemoteState } from '@/domain/remote';
 import type { Checkout, RepositoryState } from '@/domain/repositories';
 import { RemoteForm } from './remote-settings';
-import { RemoteEvidence } from './production-status';
+import { GitHubAccountLine, RemoteEvidence } from './production-status';
 import s from './remote.module.css';
 
 type Change = Exclude<RemoteAction, { action: 'details' | 'refresh' }>;
@@ -121,9 +121,14 @@ export function RemoteTracking({
         <RemoteEvidence {...{ state, now, busy }} edit={() => setEditing(true)} />
       ) : (
         <div className={s.panel + ' ' + s.heading}>
-          <span className={s.small}>
-            {suggestion ? suggestion.url.replace('https://', '') : 'No remote linked'}
-          </span>
+          <div className={s.group}>
+            <span className={s.small}>
+              {suggestion ? suggestion.url.replace('https://', '') : 'No remote linked'}
+            </span>
+            {suggestion?.provider === 'github' && (
+              <GitHubAccountLine access={state.githubAccess} preview />
+            )}
+          </div>
           <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => setEditing(true)}>
             Track remote
           </Button>

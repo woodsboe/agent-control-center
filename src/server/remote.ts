@@ -3,6 +3,7 @@ import { openTracker, type Tracker } from '../../packages/tracker';
 import { displayRemote, productionSummary } from '../../packages/tracker/remote';
 import {
   GitHubAccountUnavailableError,
+  githubAccess,
   githubRepositoryOwner,
   hasGitHubConnection,
   isGitHubDisplayName,
@@ -10,7 +11,7 @@ import {
   withGitHubDefault,
   withGitHubName,
 } from '../domain/github';
-import type { RemoteDetails } from '../domain/remote';
+import type { RemoteConnections, RemoteDetails } from '../domain/remote';
 import { isLocal } from './api';
 import { deploymentConfigSchema } from './deployments';
 import { editConnections, getConnections, isAllowedEndpoint } from './remote-connections';
@@ -85,12 +86,17 @@ async function details(db: Tracker, taskId: string, signal: AbortSignal): Promis
   const now = Date.now();
   for (const { remote } of rows) remotes[remote.id] = displayRemote(remote.state, now);
   const count = new Set(current.map((link) => link.mainPath)).size;
+  let settings: RemoteConnections | undefined;
+  try {
+    if (current.length) settings = getConnections();
+  } catch {
+    // Keep checkout and release evidence visible if account labels cannot be read.
+  }
   return {
     remotes: Object.fromEntries(
       current.map(({ id }) => {
-        const state = remotes[id] ?? {};
-        const githubAccount = db.githubAccount(id);
-        return [id, githubAccount ? { ...state, githubAccount } : state];
+        const state = { ...remotes[id], githubAccount: db.githubAccount(id) };
+        return [id, { ...state, githubAccess: githubAccess(settings, state) }];
       }),
     ),
     summary: productionSummary(rows, count, now),

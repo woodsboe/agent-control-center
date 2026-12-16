@@ -56,6 +56,10 @@ See the [default account designs](https://www.figma.com/design/cROO6M74KCCcDe5ZX
 
 ### Choose a GitHub account for a project folder
 
+In **Git & deployments**, look under each **GitHub** link to see which connection the next check will use. **Project account** means the folder has an explicit choice. Otherwise, **Owner account** means the repository owner matched a saved connection, and **Default account** means the fallback applies. The label shows the saved display name and configured owner when available. It does not infer a login from the token.
+
+**Public access** uses no token. A removed project account stays visible as **unavailable** until you change or restore it. Suggested repositories show a **Next check** preview. The **Checked** timestamp still refers to the last verification, even if the selected account has since changed.
+
 1. In **Git & deployments**, choose **Track remote** or **Edit** for the checkout. Enter the GitHub repository URL. If you have no connections yet, [add a GitHub owner](#use-multiple-github-owners) first.
 2. Under **GitHub account**, select a saved connection. Review the project folder shown beneath the picker and choose **Save and check**.
 3. To remove the override, choose **Automatic** and save again. The preview shows the matching owner, default account or public access.
@@ -64,7 +68,7 @@ The selected connection takes priority over both owner matching and the default 
 
 Changing the display name or replacing the token preserves the selection. If you remove a selected connection, checks stop until you reconnect it or save another choice. This also applies to the original token when explicitly selected. Azure DevOps uses its own connection.
 
-See the [project folder design](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=62-9725) and [interactive account picker](http://127.0.0.1:6006/?path=/story/patterns-github-owners--project-override).
+See the [repository account designs](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=65-9804), [project folder design](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=62-9725) and [interactive account picker](http://127.0.0.1:6006/?path=/story/patterns-github-owners--project-override).
 
 ## Verify Vercel
 

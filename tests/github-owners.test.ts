@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   GitHubAccountUnavailableError,
+  githubAccess,
   githubCredential,
   githubDisplayName,
   githubRepositoryOwner,
@@ -18,6 +19,61 @@ const settings = {
   vercel: false,
   endpoints: [],
 };
+
+it('describes the selected connection for the next check and distinguishes an owner from a fallback', () => {
+  const named = withGitHubName(withGitHubName(settings, 'jules', 'Studio'), null, 'Personal');
+  const selected = withGitHubDefault(named, 'jules');
+  const suggestion = { provider: 'github', url: 'https://github.com/Jules/web.git' } as const;
+  const config = {
+    url: 'https://github.com/other/web',
+    branch: null,
+    commit: null,
+    deployment: { provider: 'none' },
+  } as const;
+  expect(githubAccess(selected, { suggestion })).toEqual({
+    source: 'owner',
+    owner: 'jules',
+    name: 'Studio',
+  });
+  expect(githubAccess(selected, { suggestion, config })).toEqual({
+    source: 'default',
+    owner: 'jules',
+    name: 'Studio',
+  });
+  expect(githubAccess(named, { config })).toEqual({
+    source: 'default',
+    owner: null,
+    name: 'Personal',
+  });
+  expect(githubAccess({ ...named, github: false }, { config })).toEqual({ source: 'public' });
+  expect(githubAccess(undefined, { config })).toEqual({ source: 'unknown' });
+  expect(githubAccess(undefined, {})).toBeUndefined();
+  expect(
+    githubAccess(selected, {
+      suggestion,
+      config: { ...config, url: 'https://dev.azure.com/org/proj/_git/web' },
+    }),
+  ).toBeUndefined();
+});
+
+it('keeps explicit project identities visible when the account can no longer be selected', () => {
+  const suggestion = { provider: 'github', url: 'https://github.com/example/web' } as const;
+  const original = { suggestion, githubAccount: { owner: null } };
+  const missing = { suggestion, githubAccount: { owner: 'removed' } };
+  expect(githubAccess(settings, original)).toEqual({ source: 'project', owner: null });
+  expect(githubAccess({ ...settings, github: false }, original)).toEqual({
+    source: 'project',
+    owner: null,
+    unavailable: true,
+  });
+  expect(githubAccess(settings, missing)).toEqual({
+    source: 'project',
+    owner: 'removed',
+    unavailable: true,
+  });
+  expect(githubAccess(undefined, missing)).toEqual({ source: 'unknown' });
+  expect(githubAccess(settings, { githubAccount: { owner: 'removed' } })).toBeUndefined();
+});
 
 it('uses the owner on the canonical repository and preserves URL case in release evidence', () => {
   const remote = parseRemote('git@github.com:ExAmPle/Storefront.git')!;

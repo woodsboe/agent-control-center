@@ -1,4 +1,4 @@
-import type { GitHubAccount, RemoteConnections } from './remote';
+import type { GitHubAccess, GitHubAccount, RemoteConnections, RemoteState } from './remote';
 
 // Use the same key for the CLI, Keychain and the repository preview. Keep the
 // original repository URL intact for provider links and deployment evidence.
@@ -80,6 +80,34 @@ export function isGitHubDisplayName(value: string) {
 
 export function githubDisplayName(settings: RemoteConnections, owner: string | null) {
   return settings.githubNames?.find((entry) => entry.owner === owner)?.name;
+}
+
+// Describe the next check from local settings. The last check may have run
+// before the user renamed, selected or removed a connection.
+export function githubAccess(
+  settings: RemoteConnections | undefined,
+  state: RemoteState,
+): GitHubAccess | undefined {
+  const url =
+    state.config?.url ??
+    (state.suggestion?.provider === 'github' ? state.suggestion.url : undefined);
+  const repositoryOwner = url && githubRepositoryOwner(url);
+  if (!repositoryOwner) return;
+  if (!settings) return { source: 'unknown' };
+
+  const { githubAccount } = state;
+  try {
+    const selected = githubCredential(settings, repositoryOwner, githubAccount);
+    if (selected.kind === 'public') return { source: 'public' };
+    const owner = selected.kind === 'owner' ? selected.owner : null;
+    const source = githubAccount ? 'project' : owner === repositoryOwner ? 'owner' : 'default';
+    const name = githubDisplayName(settings, owner);
+    return name ? { source, owner, name } : { source, owner };
+  } catch (error) {
+    if (githubAccount && error instanceof GitHubAccountUnavailableError)
+      return { source: 'project', owner: githubAccount.owner, unavailable: true };
+    throw error;
+  }
 }
 
 export function withGitHubName(

@@ -149,7 +149,12 @@ it('limits setup and suggestions to local requests and linked paths, with no cre
     expect((await post({ ...body, config: { ...config, ...invalid } })).status).toBe(400);
   expect(db.remoteMappings()).toHaveLength(0);
   expect(await request('details')).toEqual({
-    remotes: { [id]: { suggestion: { provider: 'github', url } } },
+    remotes: {
+      [id]: {
+        suggestion: { provider: 'github', url },
+        githubAccess: { source: 'default', owner: null },
+      },
+    },
   });
   expect(localRemote).toHaveBeenCalledExactlyOnceWith(checkout.path);
   expect(await (await post({ action: 'connections' })).json()).toEqual({
@@ -157,6 +162,65 @@ it('limits setup and suggestions to local requests and linked paths, with no cre
   });
   expect(readRemoteToken).not.toHaveBeenCalled();
   expect(git).not.toHaveBeenCalled();
+});
+
+it('resolves current labels once per details request without credentials, network or evidence changes', async () => {
+  await configure();
+  const before = db.remoteMappings(taskId);
+  const suggested = db.linkRepository(taskId, {
+    ...checkout,
+    path: '/worktrees/feature',
+    linked: true,
+  })!;
+  const azure = db.linkRepository(taskId, {
+    ...checkout,
+    path: '/local/service',
+    mainPath: '/local/service',
+  })!;
+  vi.mocked(localRemote).mockImplementation(async (path) =>
+    path === '/local/service'
+      ? { provider: 'azure' as const, url: 'https://dev.azure.com/acme/shop/_git/api' }
+      : { provider: 'github' as const, url: 'https://github.com/other/web' },
+  );
+  vi.clearAllMocks();
+  vi.mocked(getConnections).mockReturnValueOnce({
+    ...connections,
+    githubOwners: ['acme'],
+    githubNames: [
+      { owner: 'acme', name: 'Renamed' },
+      { owner: null, name: 'Personal' },
+    ],
+  });
+  const details = await request('details');
+  expect(getConnections).toHaveBeenCalledTimes(1);
+  expect(details.remotes[id].githubAccess).toEqual({
+    source: 'owner',
+    owner: 'acme',
+    name: 'Renamed',
+  });
+  expect(details.remotes[suggested.id].githubAccess).toEqual({
+    source: 'default',
+    owner: null,
+    name: 'Personal',
+  });
+  expect(details.remotes[azure.id]).not.toHaveProperty('githubAccess');
+  vi.mocked(getConnections).mockImplementationOnce(() => {
+    throw new Error('private settings detail');
+  });
+  const unavailable = await request('details');
+  expect(getConnections).toHaveBeenCalledTimes(2);
+  expect(unavailable.remotes[id]).toMatchObject({
+    githubAccess: { source: 'unknown' },
+    deployment: details.remotes[id].deployment,
+  });
+  expect(unavailable.remotes[suggested.id].githubAccess).toEqual({ source: 'unknown' });
+  expect(unavailable.remotes[azure.id]).toEqual(details.remotes[azure.id]);
+  expect(JSON.stringify(unavailable)).not.toContain('private settings detail');
+  expect(db.remoteMappings(taskId)).toEqual(before);
+  expect(before[0].remote.state).not.toHaveProperty('githubAccess');
+  expect(readRemoteToken).not.toHaveBeenCalled();
+  expect(git).not.toHaveBeenCalled();
+  expect(verify).not.toHaveBeenCalled();
 });
 
 it('shares the project account across linked worktrees and assignments, keeping separate clones independent', async () => {
@@ -182,6 +246,7 @@ it('shares the project account across linked worktrees and assignments, keeping 
   expect(selected.remotes[worktree.id]).toEqual({
     suggestion: { provider: 'github', url },
     githubAccount: account,
+    githubAccess: { source: 'project', owner: 'studio' },
   });
   expect(selected.remotes[clone.id]).not.toHaveProperty('githubAccount');
   expect((await request('details', { taskId: second })).remotes[sibling.id].githubAccount).toEqual(
@@ -249,7 +314,10 @@ it('shows removed project selections until the user clears or replaces them', as
   await request('configure', { id, config, githubAccount: { owner: 'studio' } });
   vi.mocked(getConnections).mockReturnValue(connections);
   vi.mocked(readRemoteToken).mockClear();
-  expect((await request('details')).remotes[id].githubAccount).toEqual({ owner: 'studio' });
+  expect((await request('details')).remotes[id]).toMatchObject({
+    githubAccount: { owner: 'studio' },
+    githubAccess: { source: 'project', owner: 'studio', unavailable: true },
+  });
   const refused = await post({ action: 'configure', taskId, id, config });
   expect(refused.status).toBe(400);
   expect(await refused.json()).toEqual({

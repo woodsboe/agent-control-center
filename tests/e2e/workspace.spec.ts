@@ -387,6 +387,7 @@ test('verify a checkout in production and hide live evidence after a failed chec
     const drawer = page.getByRole('dialog', { name: 'Assignment details' });
     await drawer.getByRole('tab', { name: 'Git & deployments' }).click();
     await expect(drawer.getByText('github.com/acme/storefront', { exact: true })).toBeVisible();
+    await expect(drawer.getByText('Next check · Public access')).toBeVisible();
     const track = drawer.getByRole('button', { name: 'Track remote' });
     await track.click();
     const repositoryURL = drawer.getByRole('textbox', { name: 'Repository URL' });
@@ -554,4 +555,70 @@ test('manage GitHub owners without entering a token in the browser', async ({ pa
   await expect(panel.getByRole('button', { name: 'Manage @example' })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Manage @studio-north' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Manage Default token' })).toBeVisible();
+});
+
+test('show each repository’s GitHub connection without opening Edit', async ({
+  page,
+}, testInfo) => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, writeFileSync, unlinkSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { inspectCheckout } = await import('../../packages/local/git');
+  const root = process.env.ACC_TEST_DIR!;
+  const folder = mkdtempSync(join(root, 'accounts-'));
+  const settings = join(root, 'remote.json');
+  const connections = {
+    github: true,
+    githubOwners: ['acme', 'jules'],
+    githubNames: [
+      { owner: 'acme', name: 'Studio North' },
+      { owner: 'jules', name: 'Personal' },
+    ],
+    azure: false,
+    vercel: false,
+    endpoints: [],
+  };
+  writeFileSync(settings, JSON.stringify(connections), { flag: 'wx', mode: 0o600 });
+  const tracker = openTracker(root);
+  const { task_id } = tracker.callTool('register_task', {
+    title: 'Check GitHub accounts',
+    project: 'Commerce',
+  });
+  try {
+    for (const repo of ['web', 'service', 'docs']) {
+      const path = join(folder, repo);
+      execFileSync('git', ['init', '-q', '-b', 'main', path]);
+      const { id } = tracker.linkRepository(task_id, await inspectCheckout(path))!;
+      const url = 'https://github.com/' + (repo === 'docs' ? 'other/' : 'acme/') + repo;
+      const mapping = tracker.configureRemote(
+        id,
+        { url, pr: 1, branch: null, commit: null, deployment: { provider: 'none' } },
+        repo === 'web' ? { owner: 'jules' } : undefined,
+      );
+      // Seed a fresh check so the live dashboard never needs a provider request.
+      const checkedAt = Date.now();
+      tracker.saveRemote(mapping, { ...mapping.state, attemptedAt: checkedAt, checkedAt });
+    }
+    await page.goto('/');
+    await page.getByRole('button', { name: /Standalone.*Check GitHub accounts/ }).click();
+    const drawer = page.getByRole('dialog', { name: 'Assignment details' });
+    await drawer.getByRole('tab', { name: 'Git & deployments' }).click();
+    const repository = (name: string) => drawer.getByRole('region', { name, exact: true });
+    await expect(repository('web').getByText('Project account · Personal · @jules')).toBeVisible();
+    await expect(
+      repository('service').getByText('Owner account · Studio North · @acme'),
+    ).toBeVisible();
+    await expect(repository('docs').getByText('Default account · Original token')).toBeVisible();
+    await expect(drawer.getByRole('textbox', { name: 'Repository URL' })).toHaveCount(0);
+    await repository('web').screenshot({ path: testInfo.outputPath('github-account-card.png') });
+    await page.setViewportSize({ width: 360, height: 800 });
+    expect(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await repository('service').screenshot({
+      path: testInfo.outputPath('github-account-mobile.png'),
+    });
+  } finally {
+    for (const { id } of tracker.repositories(task_id)) tracker.unlinkRepository(task_id, id);
+    tracker.close();
+    unlinkSync(settings);
+  }
 });

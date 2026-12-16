@@ -64,8 +64,18 @@ export type RemoteConfig = {
 // A null owner selects the original unscoped GitHub token.
 export type GitHubAccount = { owner: string | null };
 
+export type GitHubAccess =
+  | {
+      source: 'project' | 'owner' | 'default';
+      owner: string | null;
+      name?: string;
+      unavailable?: boolean;
+    }
+  | { source: 'public' | 'unknown' };
+
 export type RemoteState = {
   githubAccount?: GitHubAccount;
+  githubAccess?: GitHubAccess;
   suggestion?: GitRemote;
   config?: RemoteConfig;
   git?: RemoteGit;

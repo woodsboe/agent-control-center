@@ -1,6 +1,11 @@
 import { ExternalLink } from 'lucide-react';
 import { Badge, Button, type BadgeTone } from '@/components/ui';
-import { remoteStaleMs, type ProductionSummary, type RemoteState } from '@/domain/remote';
+import {
+  remoteStaleMs,
+  type GitHubAccess,
+  type ProductionSummary,
+  type RemoteState,
+} from '@/domain/remote';
 import { TimeAgo } from './activity';
 import s from './remote.module.css';
 
@@ -83,6 +88,40 @@ function Link({ url, children }: { url: string; children: string }) {
   );
 }
 
+const accountSources = {
+  project: 'Project account',
+  owner: 'Owner account',
+  default: 'Default account',
+};
+
+export function GitHubAccountLine({
+  access,
+  preview = false,
+}: {
+  access?: GitHubAccess;
+  preview?: boolean;
+}) {
+  if (!access) return null;
+  if (!('owner' in access)) {
+    if (access.source === 'unknown')
+      return <span className={s.error}>GitHub account unavailable</span>;
+    return (
+      <span className={s.small}>
+        {preview ? 'Next check · Public access' : 'Public access · No account'}
+      </span>
+    );
+  }
+  const identity = access.owner === null ? 'Original token' : '@' + access.owner;
+  return (
+    <span className={access.unavailable ? s.error : s.small}>
+      {preview && 'Next check · '}
+      {accountSources[access.source]} · {access.name && access.name + ' · '}
+      {identity}
+      {access.unavailable && ' (unavailable)'}
+    </span>
+  );
+}
+
 export function RemoteEvidence({
   state,
   now,
@@ -111,6 +150,7 @@ export function RemoteEvidence({
           Edit
         </Button>
       </div>
+      {provider === 'GitHub' && <GitHubAccountLine access={state.githubAccess} />}
       {stale && (
         <span className={s.error} role="alert">
           {state.error || 'Verification expired. Refresh to check again.'}

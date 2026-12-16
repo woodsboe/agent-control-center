@@ -9,7 +9,8 @@ import { example, referenceTime as now } from '@/design/example';
 import { figmaDesign } from '@/design/figma';
 import { exampleRemote, live, pending, unconfigured, endpoint } from '@/design/remote';
 import { checkoutExamples, exampleRepositories } from '@/design/repositories';
-import { remoteStaleMs, type RemoteState } from '@/domain/remote';
+import { githubAccess, GitHubAccountUnavailableError } from '@/domain/github';
+import { remoteStaleMs, type RemoteConnections, type RemoteState } from '@/domain/remote';
 import { defaultTerminal } from '@/domain/repositories';
 import { collect } from '@/domain/view';
 
@@ -22,10 +23,20 @@ function design(name: string, story: string) {
   return { design: figmaDesign(name), docs: { description: { story } } };
 }
 
-function Details({ seed }: { seed?: Record<string, RemoteState> }) {
+const personal = { owner: 'jules', name: 'Personal' };
+const studio = { owner: 'example', name: 'Studio North' };
+const ownerSettings = { githubOwners: ['example', 'jules'], githubNames: [studio, personal] };
+
+function Details({
+  seed,
+  settings,
+}: {
+  seed?: Record<string, RemoteState>;
+  settings?: Partial<RemoteConnections>;
+}) {
   const [client] = useState(() => ({
     ...exampleRepositories(checkoutExamples.filter((item) => !seed || item.id in seed)),
-    remote: exampleRemote(seed),
+    remote: exampleRemote(seed, settings),
   }));
   return (
     <div style={{ maxWidth: 412 }}>
@@ -33,10 +44,25 @@ function Details({ seed }: { seed?: Record<string, RemoteState> }) {
     </div>
   );
 }
-function Evidence({ state }: { state: RemoteState }) {
+function Evidence({
+  state,
+  settings,
+}: {
+  state: RemoteState;
+  settings?: Partial<RemoteConnections>;
+}) {
+  const access = githubAccess(
+    { github: false, azure: false, vercel: false, endpoints: [], ...settings },
+    state,
+  );
   return (
     <div style={{ maxWidth: 380 }}>
-      <RemoteEvidence state={state} now={now} busy={false} edit={() => {}} />
+      <RemoteEvidence
+        state={{ ...state, githubAccess: access }}
+        now={now}
+        busy={false}
+        edit={() => {}}
+      />
     </div>
   );
 }
@@ -45,10 +71,13 @@ export const MultipleServices: Story = {
     'RemoteDetails',
     'Track frontend and backend independently. Each service needs a verified release for the assignment to be live.',
   ),
-  render: () => <Details />,
+  render: () => <Details settings={ownerSettings} />,
   play: async ({ canvas }) => {
     await expect(await canvas.findByText('Partially live')).toBeVisible();
     const frontend = within(canvas.getByRole('region', { name: 'montana.next' }));
+    await expect(frontend.getByText('Owner account · Studio North · @example')).toBeVisible();
+    const backend = within(canvas.getByRole('region', { name: 'montana.api' }));
+    await expect(backend.queryByText(/account ·/)).not.toBeInTheDocument();
     await expect(frontend.getByRole('link', { name: 'PR #284 · Merged' })).toHaveAttribute(
       'href',
       live.git.pr.url,
@@ -59,6 +88,84 @@ export const MultipleServices: Story = {
     );
     await expect(canvas.getByText('Pending')).toBeVisible();
     await expect(canvas.getByRole('link', { name: 'Latest pipeline · running' })).toBeVisible();
+  },
+};
+export const ProjectAccount: Story = {
+  parameters: design(
+    'GitHubProjectSummary',
+    'The main project folder has an explicit account. The same choice applies to linked worktrees.',
+  ),
+  render: () => (
+    <Evidence state={{ ...live, githubAccount: { owner: 'jules' } }} settings={ownerSettings} />
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText('Project account · Personal · @jules')).toBeVisible();
+    await expect(canvas.queryByRole('textbox', { name: 'Repository URL' })).not.toBeInTheDocument();
+  },
+};
+export const OwnerAccount: Story = {
+  parameters: design(
+    'GitHubOwnerSummary',
+    'The repository owner has a matching token. Its name and GitHub handle appear together.',
+  ),
+  render: () => (
+    <Evidence state={live} settings={{ ...ownerSettings, githubDefaultOwner: 'jules' }} />
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText('Owner account · Studio North · @example')).toBeVisible();
+  },
+};
+export const DefaultAccount: Story = {
+  parameters: design(
+    'GitHubDefaultSummary',
+    'A repository without a matching owner uses the chosen default.',
+  ),
+  render: () => (
+    <Evidence
+      state={live}
+      settings={{ githubOwners: ['jules'], githubDefaultOwner: 'jules', githubNames: [personal] }}
+    />
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText('Default account · Personal · @jules')).toBeVisible();
+  },
+};
+export const OriginalToken: Story = {
+  parameters: design(
+    'GitHubOriginalSummary',
+    'The original token has no associated GitHub owner. Show its local identity without inferring a username.',
+  ),
+  render: () => <Evidence state={live} settings={{ github: true }} />,
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText('Default account · Original token')).toBeVisible();
+  },
+};
+export const PublicGitHubAccess: Story = {
+  parameters: design('GitHubPublicSummary', 'Public access uses no account.'),
+  render: () => <Evidence state={live} />,
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText('Public access · No account')).toBeVisible();
+  },
+};
+export const UnavailableAccount: Story = {
+  parameters: design(
+    'GitHubUnavailableSummary',
+    'A removed project account remains visible. Edit tracking to choose another connection or return to Automatic.',
+  ),
+  render: () => (
+    <Evidence
+      state={{
+        ...live,
+        githubAccount: { owner: 'jules' },
+        error: new GitHubAccountUnavailableError().message,
+        checkedAt: now - remoteStaleMs,
+      }}
+      settings={{ github: true }}
+    />
+  ),
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText('Project account · @jules (unavailable)')).toBeVisible();
+    await expect(canvas.queryByText(/Default account/)).not.toBeInTheDocument();
   },
 };
 export const VercelSetup: Story = {
@@ -108,6 +215,7 @@ export const StartTracking: Story = {
   ),
   render: () => <Details seed={{ frontend: unconfigured }} />,
   play: async ({ canvas }) => {
+    await expect(await canvas.findByText('Next check · Public access')).toBeVisible();
     await userEvent.click(await canvas.findByRole('button', { name: 'Track remote' }));
     await userEvent.click(canvas.getByRole('button', { name: /Specific commit/ }));
     await userEvent.click(await screen.findByRole('option', { name: 'Pull request' }));
@@ -276,7 +384,7 @@ export const MobileDark: Story = {
   render: () => (
     <div style={{ maxWidth: 328, display: 'grid', gap: 'var(--spacing-md)' }}>
       <ProductionStatus summary={partial} now={now} />
-      <Evidence state={live} />
+      <Evidence state={{ ...live, githubAccount: { owner: 'jules' } }} settings={ownerSettings} />
     </div>
   ),
 };
