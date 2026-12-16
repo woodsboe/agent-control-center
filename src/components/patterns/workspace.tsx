@@ -37,6 +37,7 @@ import { collect, sessionLabel, type Work } from '@/domain/view';
 import type { Workspace as Model } from '@/domain/workspace';
 import { AssignmentDetails, AssignmentList, type LoadHistory } from './assignments';
 import { AddJiraIssueDialog, type AddJiraIssue } from './add-jira-issue';
+import type { CompleteAssignment } from './assignment-completion';
 import { DeveloperTools, type DeveloperToolsProps } from './developer-tools';
 import { Connections } from './remote-settings';
 import { ActivityTimeline, AttentionQueue, Handoff, StatusIndicator, TimeAgo } from './activity';
@@ -362,6 +363,7 @@ export type WorkspaceProps = {
   toggleTheme: () => void;
   initialView?: View;
   addIssue: AddJiraIssue;
+  completeAssignment: CompleteAssignment;
   refresh?: () => Promise<void>;
   loadHistory?: LoadHistory;
 };
@@ -374,6 +376,7 @@ export function Workspace({
   toggleTheme,
   initialView = 'Overview',
   addIssue,
+  completeAssignment,
   refresh,
   loadHistory,
 }: WorkspaceProps) {
@@ -385,6 +388,7 @@ export function Workspace({
     [listVersion, resetFilters] = useState(0),
     [details, setDetails] = useState<{ id: string; fromJira?: boolean }>();
   const addButton = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const tasks = collect(data);
   const projects = Array.from(
     new Set([...tasks.map((t) => t.project), ...data.sessions.map((a) => a.project)]),
@@ -475,7 +479,9 @@ export function Workspace({
         </header>
         <main className={s.content}>
           <div className={s.title}>
-            <h1>{overview ? 'Workspace overview' : view}</h1>
+            <h1 ref={heading} tabIndex={-1}>
+              {overview ? 'Workspace overview' : view}
+            </h1>
             {view !== 'Settings' && (
               <div className={s.titleActions}>
                 <Select
@@ -574,7 +580,10 @@ export function Workspace({
           task={current}
           now={now}
           loadHistory={loadHistory}
-          restoreFocus={details?.fromJira ? addButton : undefined}
+          completeAssignment={completeAssignment}
+          restoreFocus={
+            details?.fromJira ? addButton : ({ defaultTarget }) => defaultTarget ?? heading.current
+          }
           close={() => setDetails(undefined)}
         />
       )}

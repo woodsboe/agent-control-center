@@ -34,6 +34,7 @@ export type Assignment = {
   git?: { repositories: number; worktrees: number };
   production?: ProductionSummary;
   updatedAt: number;
+  completedAt?: number | null;
 };
 export type RepositoryLink = GitInfo & {
   id: string;

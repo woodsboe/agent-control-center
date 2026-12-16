@@ -471,11 +471,8 @@ it('downgrades old or failed checks, retaining proof only for the same revision 
 it('shares simultaneous work, keeps polling completed assignments and discards results superseded by edits', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   await configure();
-  db.callTool('complete_task', {
-    run_id: db.snapshot().runs[0].id,
-    summary: 'Done',
-    confirmed: true,
-  });
+  const assignment = db.snapshot().assignments[0];
+  db.completeAssignment(taskId, assignment.updatedAt);
   const completed = db.snapshot().assignments[0];
   await pollRemotes(db);
   expect(git).toHaveBeenCalledTimes(1);
@@ -490,6 +487,7 @@ it('shares simultaneous work, keeps polling completed assignments and discards r
   await polling;
   expect((await request('details')).summary?.status).toBe('excluded');
   expect(db.snapshot().assignments[0]).toMatchObject({
+    completedAt: completed.completedAt,
     updatedAt: completed.updatedAt,
   });
   expect(db.snapshot().runs[0].stage).toBe('completed');

@@ -252,6 +252,58 @@ it('tracks blockers, checklist progress, submit and acceptance on a single run',
   });
 });
 
+it('completes linked and unassigned runs together while keeping Codex permissions and other work', () => {
+  const { task_id, run_id, receipt } = tracker.callTool('register_task', { title: 'Review' });
+  hook('PostToolUse', { receipt });
+  tracker.callTool('complete_task', { run_id, summary: 'Ready' });
+  tracker.callTool('add_deliverable', { run_id, label: 'Preview', url: 'http://localhost:4120' });
+  hook('PermissionRequest', { toolUseId: 'pending' });
+  const unlinked = tracker.callTool('register_task', { task_id, title: 'Second run' });
+  const checklist = { completed: 1, total: 3 };
+  tracker.callTool('update_progress', {
+    run_id: unlinked.run_id,
+    summary: 'Draft',
+    checklist,
+    current_activity: 'Editing',
+    next_step: 'Verify',
+  });
+  for (const kind of ['question', 'blocker'])
+    tracker.callTool('report_blocker', { run_id: unlinked.run_id, kind, summary: 'Waiting' });
+  const other = tracker.callTool('register_task', { title: 'Independent' });
+  tracker.callTool('complete_task', { run_id: other.run_id, summary: 'Another review' });
+  const before = tracker.snapshot();
+  const { updatedAt } = before.assignments.find((task) => task.id === task_id)!;
+  tracker.completeAssignment(task_id, updatedAt);
+  const after = tracker.snapshot();
+  expect(after.runs.find((run) => run.id === run_id)).toMatchObject({
+    stage: 'completed',
+    summary: 'Ready',
+  });
+  expect(after.runs.find((run) => run.id === unlinked.run_id)).toMatchObject({
+    stage: 'completed',
+    summary: 'Draft',
+    checklist,
+    activity: undefined,
+    nextStep: undefined,
+    sessionId: undefined,
+  });
+  expect(after.attention).toEqual(
+    before.attention.filter((item) => item.taskId === other.task_id || item.kind === 'permission'),
+  );
+  expect(after.sessions).toEqual(before.sessions);
+  expect(after.deliverables).toEqual(before.deliverables);
+  expect(after.events[0]).toMatchObject({ taskId: task_id, message: 'Marked assignment complete' });
+  tracker.completeAssignment(task_id, updatedAt);
+  expect(tracker.snapshot()).toEqual(after);
+
+  tracker.callTool('complete_task', { run_id, summary: 'Late submission' });
+  expect(tracker.snapshot().runs.find((run) => run.id === run_id)?.stage).toBe('completed');
+  expect(tracker.snapshot().attention).toEqual(after.attention);
+  tracker.callTool('update_stage', { run_id, stage: 'planning' });
+  expect(tracker.snapshot().runs.find((run) => run.id === run_id)?.stage).toBe('planning');
+  expect(tracker.completeAssignment(task_id, updatedAt)).toBe('conflict');
+});
+
 it('allows links to local previews while rejecting credentials and arbitrary IPs', () => {
   const { run_id } = tracker.callTool('register_task', { title: 'Preview' });
   const add = (url: string) =>
@@ -292,6 +344,24 @@ const issue = {
   url: site + '/browse/APP-1',
   updatedAt: Date.now(),
 };
+
+it('keeps an unstarted issue complete across restarts and Jira sync until an agent joins', () => {
+  const { assignment } = tracker.importJiraIssue(site, issue);
+  tracker.completeAssignment(assignment.id, assignment.updatedAt);
+  tracker.close();
+  tracker = openTracker();
+  tracker.importJiraIssue(site, issue);
+  const completed = tracker.snapshot();
+  expect(completed.assignments[0]).toMatchObject({ completedAt: expect.any(Number), jira: issue });
+  expect(completed.runs).toEqual([]);
+  tracker.completeAssignment(assignment.id, assignment.updatedAt);
+  expect(tracker.snapshot()).toEqual(completed);
+  tracker.callTool('register_task', { title: 'New work', jira_key: issue.key });
+  expect(tracker.snapshot()).toMatchObject({
+    assignments: [{ id: assignment.id, completedAt: null }],
+    runs: [{ stage: 'registered' }],
+  });
+});
 
 it('imports an issue once without creating a run and lets the first agent join it', () => {
   const { assignment, created } = tracker.importJiraIssue(site, issue);

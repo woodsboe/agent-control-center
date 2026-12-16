@@ -32,6 +32,7 @@ import {
   type Filters,
 } from '@/domain/view';
 import { ActivityTimeline, AgentRun, AttentionQueue, StatusIndicator, TimeAgo } from './activity';
+import { AssignmentCompletion, type CompleteAssignment } from './assignment-completion';
 import { StartInCodex } from './start-in-codex';
 import { repositoryCount } from '@/domain/repositories';
 import type { DeveloperToolsProps } from './developer-tools';
@@ -128,6 +129,7 @@ export function AssignmentRow({
   const [expanded, setExpanded] = useState(defaultExpanded);
   const { contributions: runs, primaryRun: main, agentCount } = task;
   const canStart =
+    !task.complete &&
     task.jiraKey &&
     (!main || (runs.length === 1 && !main.sessionId && main.stage === 'registered'));
   const Chevron = expanded ? ChevronDown : ChevronRight;
@@ -163,18 +165,18 @@ export function AssignmentRow({
           </span>
           <strong>{task.title}</strong>
         </Button>
-        {main || canStart ? (
+        {main || canStart || task.complete ? (
           <>
             <span className={s.who}>
               <Bot size={15} />
               {name}
             </span>
             <span className={s.stage}>
-              {main && label(main.stage)}
+              {task.complete ? 'Completed' : main && label(main.stage)}
               {canStart ? (
                 <StartInCodex task={task} compact />
               ) : (
-                <StatusIndicator state={main?.agent?.state ?? 'unknown'} />
+                main && <StatusIndicator state={main.agent?.state ?? 'unknown'} />
               )}
             </span>
           </>
@@ -248,6 +250,7 @@ export function AssignmentDetails({
   task,
   now,
   close,
+  completeAssignment,
   restoreFocus,
   loadHistory,
 }: {
@@ -256,6 +259,7 @@ export function AssignmentDetails({
   task: Work;
   now: number;
   close: () => void;
+  completeAssignment: CompleteAssignment;
   restoreFocus?: DialogProps['restoreFocus'];
   loadHistory?: LoadHistory;
 }) {
@@ -291,9 +295,12 @@ export function AssignmentDetails({
       }}
     >
       <div className={s.details}>
-        <code>
-          {issue?.key ?? task.jiraKey ?? 'Standalone'} / {task.project}
-        </code>
+        <div className={s.between}>
+          <code>
+            {issue?.key ?? task.jiraKey ?? 'Standalone'} / {task.project}
+          </code>
+          <AssignmentCompletion task={task} completeAssignment={completeAssignment} />
+        </div>
         <h2>{task.title}</h2>
         {issue && (
           <div className={s.jira}>

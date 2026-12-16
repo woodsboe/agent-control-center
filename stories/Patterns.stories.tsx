@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { useState } from 'react';
 import { fn, expect, within, userEvent } from 'storybook/test';
-import { example, referenceTime } from '@/design/example';
+import { completeExample, example, referenceTime } from '@/design/example';
 import { figmaDesign } from '@/design/figma';
 import { exampleDeveloperTools } from '@/design/repositories';
 import { collect, initialFilter, executionStates } from '@/domain/view';
@@ -129,18 +129,21 @@ export const FilterBar: Story = {
 export const AssignmentDetails: Story = {
   parameters: pattern(
     'AssignmentDetails',
-    'Review individual agent contributions and switch to the history tab. The drawer can be dismissed with Escape.',
+    'Inspect runs and history or mark the whole assignment complete. Escape dismisses the confirmation first, then the drawer.',
   ),
   render: function Preview() {
     const [visible, set] = useState(false);
+    const [preview, setPreview] = useState(data);
     return (
       <>
         <button onClick={() => set(true)}>Inspect assignment</button>
         {visible && (
           <Details
             developerTools={exampleDeveloperTools()}
-            {...{ task, data }}
+            data={preview}
+            task={collect(preview)[0]}
             now={referenceTime}
+            completeAssignment={async (id) => setPreview(completeExample(preview, id))}
             close={() => set(false)}
           />
         )}

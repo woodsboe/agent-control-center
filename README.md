@@ -17,6 +17,12 @@ Open [the dashboard](http://127.0.0.1:4120). For a production build run `pnpm bu
 
 To connect Codex, follow [the tracking guide](docs/tracking.md). Use `pnpm tracker doctor` to verify local configuration. Live tracking starts with new events after the hooks have been reviewed in Codex. The Agents view includes sessions without registered assignments. A registration attaches to the session when Codex supplies the matching MCP receipt. Unmatched runs remain unassigned.
 
+## Complete an assignment
+
+Open an assignment from **Overview** or **Assignments**, choose **Mark complete**, then confirm. The assignment leaves the active list. You can still find it in **Assignments** and see the completion in **History**.
+
+This completes every local run, including unassigned registrations, and clears the assignment’s reviews, questions and blockers. It also works for Jira imports with no runs. Jira, running Codex sessions and permission requests stay unchanged. A new run or a change back to an active stage brings the assignment back to Overview.
+
 ## Local Git and terminals
 
 Open an assignment and choose **Git & deployments → Link repository**. Paste an absolute path or a path beginning with `~/`. You can start in a subfolder. Git resolves the checkout root. Add an optional role such as Frontend or Backend and repeat for each relevant checkout. Worktrees share a repository panel with their main checkout. Independent clones count separately.
@@ -69,6 +75,8 @@ Open Settings to refresh manually. While connected, the dashboard picks up new l
 The local data directory defaults to `~/Library/Application Support/Agent Control Center`. SQLite stores summaries, issue metadata and links in plain text. Protect it like your local work files. Use `ACC_DATA_DIR` consistently for the installer, hook handlers and web server. The default 90-day history retention applies on database open. `ACC_RETENTION_DAYS` sets an alternative when inherited by those processes. Assignments, session summaries, open requests and deliverables persist.
 
 The browser uses `GET /api/events` for current snapshots and changes. Reconnection supplies the latest full state. Use `/api/snapshot`, `/api/assignments`, `/api/sessions`, `/api/attention` and `/api/history` for JSON reads. History includes the 200 latest events. Use `/api/history?taskId=<UUID>` or MCP `get_task` to see the last 200 events for one assignment, even after they leave the global feed.
+
+`POST /api/assignments/complete` takes the assignment’s `taskId` and `updatedAt` in JSON and returns a fresh snapshot. If the assignment changed during confirmation, HTTP 409 asks the user to review it again. Retrying an already completed assignment leaves its history unchanged.
 
 `POST /api/repositories` accepts a JSON `action`. Use `link`, `refresh`, `unlink` and `open` with the assignment’s `taskId`. Only `link` accepts a folder path. Opening and unlinking require an existing checkout ID. The `terminals` and `test` actions support Developer tools.
 

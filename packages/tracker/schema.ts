@@ -14,6 +14,7 @@ export const tasks = sqliteTable('assignments', {
     .references(() => projects.name),
   jiraKey: text().unique(),
   updatedAt: integer().notNull(),
+  completedAt: integer(),
 });
 
 export const sessions = sqliteTable('agent_sessions', {

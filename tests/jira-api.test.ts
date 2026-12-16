@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openTracker, type Tracker } from '../packages/tracker';
 
@@ -474,6 +475,62 @@ describe('add a Jira issue from the dashboard', () => {
 });
 
 describe('localhost API', () => {
+  async function complete(body: unknown, extra: Record<string, string> = {}) {
+    const { POST } = await import('../src/app/api/assignments/complete/route');
+    return POST(
+      new Request(origin + '/api/assignments/complete', {
+        method: 'POST',
+        headers: { host, origin, 'content-type': 'application/json', ...extra },
+        body: JSON.stringify(body),
+      }),
+    );
+  }
+
+  it('only accepts local, valid completion requests for the reviewed assignment version', async () => {
+    const { task_id: taskId } = tracker.callTool('register_task', {
+      title: 'Review',
+      jira_key: 'WEB-1',
+    });
+    const input = { taskId, updatedAt: tracker.snapshot().assignments[0].updatedAt };
+    // Both writes use the same fake clock tick.
+    tracker.callTool('register_task', { title: 'New work', task_id: taskId });
+    const before = tracker.snapshot();
+    expect((await complete(input, { origin: 'https://other.example' })).status).toBe(403);
+    expect((await complete(input, { 'content-type': 'text/plain' })).status).toBe(415);
+    expect((await complete({ ...input, confirmed: true })).status).toBe(400);
+    expect((await complete({ ...input, taskId: 'invalid' })).status).toBe(400);
+    expect((await complete({ ...input, taskId: crypto.randomUUID() })).status).toBe(404);
+    const stale = await complete(input);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: expect.stringMatching(/changed/) });
+    expect(tracker.snapshot()).toEqual(before);
+
+    const response = await complete({ taskId, updatedAt: before.assignments[0].updatedAt });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.json()).toEqual(tracker.snapshot());
+    expect(tracker.snapshot().runs.map((run) => run.stage)).toEqual(['completed', 'completed']);
+    expect(keychain).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it('rolls back manual completion if recording the history event fails', async () => {
+    const { task_id: taskId, run_id } = tracker.callTool('register_task', { title: 'Review' });
+    tracker.callTool('complete_task', { run_id, summary: 'Ready' });
+    const before = tracker.snapshot();
+    const db = new Database(join(dir, 'tracker.sqlite3'));
+    try {
+      db.exec(`CREATE TRIGGER fail_history BEFORE INSERT ON activity_events
+        BEGIN SELECT RAISE(ABORT, 'internal error'); END`);
+    } finally {
+      db.close();
+    }
+    const response = await complete({ taskId, updatedAt: before.assignments[0].updatedAt });
+    expect(response.status).toBe(500);
+    expect((await response.json()).error).not.toContain('internal error');
+    expect(tracker.snapshot()).toEqual(before);
+  });
+
   it('allows same-origin and local reads, including IPv6, but rejects foreign and missing hosts', async () => {
     const { isLocal, read, stream, sync } = await import('../src/server/api');
     const get = read('snapshot');

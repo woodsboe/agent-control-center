@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { I18nProvider } from 'react-aria-components';
 import { Workspace, Loading } from '@/components/patterns/workspace';
 import type { AddJiraIssue } from '@/components/patterns/add-jira-issue';
+import type { CompleteAssignment } from '@/components/patterns/assignment-completion';
 import type { Workspace as Model } from '@/domain/workspace';
 import { defaultTerminal } from '@/domain/repositories';
 import { readTerminal, repositoryClient, saveTerminal } from './repositories';
@@ -47,6 +48,25 @@ export default function Page() {
     const result = await fetch('/api/jira/refresh', { method: 'POST' });
     if (!result.ok || (await result.json()).error) throw new Error('Refresh failed');
   }
+  const completeAssignment: CompleteAssignment = async (taskId, updatedAt) => {
+    const response = await fetch('/api/assignments/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskId, updatedAt }),
+      signal: AbortSignal.timeout(15000),
+    }).catch(() => {
+      throw new Error('Cannot reach the local dashboard. Check the connection and try again.');
+    });
+    const snapshot = await response.json().catch(() => null);
+    if (!response.ok || !snapshot?.assignments)
+      throw new Error(snapshot?.error || 'Could not complete the assignment. Try again.');
+    // A live update can arrive before the POST response, including a new run.
+    setData((current) =>
+      current?.assignments.find((task) => task.id === taskId)?.updatedAt === updatedAt
+        ? { ...current, ...snapshot }
+        : current,
+    );
+  };
   const addIssue: AddJiraIssue = async (issue, signal) => {
     const response = await fetch('/api/jira/issues', {
       method: 'POST',
@@ -74,7 +94,7 @@ export default function Page() {
     <I18nProvider locale="en-US">
       {data ? (
         <Workspace
-          {...{ data, now, dark, toggleTheme, refresh, addIssue, loadHistory }}
+          {...{ data, now, dark, toggleTheme, refresh, addIssue, completeAssignment, loadHistory }}
           developerTools={{
             client: repositoryClient,
             preference: terminal,

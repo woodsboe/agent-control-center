@@ -1,0 +1,22 @@
+.summary {
+  display: grid;
+  gap: var(--spacing-xs);
+  overflow-wrap: anywhere;
+}
+.summary strong {
+  font: var(--type-technical-medium);
+}
+.summary p {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+.summary [role='alert'] {
+  color: var(--color-status-failed);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-top: var(--spacing-md);
+  gap: var(--spacing-xs);
+}

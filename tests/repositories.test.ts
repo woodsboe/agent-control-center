@@ -42,6 +42,7 @@ it('upgrades an existing tracker and links several checkouts to an imported issu
     url: 'https://example.atlassian.net/browse/APP-1',
     updatedAt: Date.now(),
   });
+  tracker.completeAssignment(assignment.id, assignment.updatedAt);
   tracker.close();
   // Recreate the previous schema in this test's temporary database.
   const db = new Database(join(dir, 'tracker.sqlite3'));
@@ -75,7 +76,7 @@ it('upgrades an existing tracker and links several checkouts to an imported issu
   const reimported = tracker.importJiraIssue('https://example.atlassian.net', assignment.jira!);
   expect(reimported.assignment).toEqual(snapshot.assignments[0]);
   expect(snapshot).toMatchObject({
-    assignments: [{ id, git: { repositories: 2, worktrees: 1 } }],
+    assignments: [{ id, completedAt: expect.any(Number), git: { repositories: 2, worktrees: 1 } }],
     runs: [],
   });
   const details = tracker.callTool('get_task', { task_id: id });

@@ -1,11 +1,11 @@
-import { eq, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, ne } from 'drizzle-orm';
 import type { JiraIssue, Snapshot } from '../../src/domain/types';
 import { connect, resolveDataDir } from './database';
 import { recordHook, type HookEvent } from './hooks';
 import { assignments, history, snapshot } from './read';
 import { remoteStore } from './remote';
 import { repositoryStore } from './repositories';
-import { events, jira, settings, tasks } from './schema';
+import { attention, events, jira, runs, settings, tasks } from './schema';
 import {
   ensureAssignment,
   readTool,
@@ -39,6 +39,38 @@ export function openTracker(dataDir = resolveDataDir()) {
       return sqlite.transaction(() => readTool(db, name, input))();
     }
     return sqlite.transaction(() => writeTool(db, name as WriteTool, input)).immediate();
+  }
+
+  function completeAssignment(taskId: string, updatedAt: number) {
+    const task = db.select().from(tasks).where(eq(tasks.id, taskId)).get();
+    if (!task) return 'missing';
+    const work = db.select({ stage: runs.stage }).from(runs).where(eq(runs.taskId, taskId)).all();
+    // A retry is harmless unless new work has arrived since the user reviewed it.
+    if (work.length ? work.every((run) => run.stage === 'completed') : task.completedAt !== null)
+      return 'completed';
+    if (task.updatedAt !== updatedAt) return 'conflict';
+
+    const now = Date.now();
+    db.update(runs)
+      .set({ stage: 'completed', activity: null, nextStep: null, updatedAt: now })
+      .where(and(eq(runs.taskId, taskId), ne(runs.stage, 'completed')))
+      .run();
+    db.delete(attention)
+      .where(
+        and(
+          eq(attention.taskId, taskId),
+          inArray(attention.kind, ['review', 'blocker', 'question']),
+        ),
+      )
+      .run();
+    db.update(tasks)
+      .set({ completedAt: now, updatedAt: Math.max(now, updatedAt + 1) })
+      .where(eq(tasks.id, taskId))
+      .run();
+    db.insert(events)
+      .values({ taskId, message: 'Marked assignment complete', createdAt: now })
+      .run();
+    return 'completed';
   }
 
   function setJiraSite(site: string) {
@@ -83,6 +115,7 @@ export function openTracker(dataDir = resolveDataDir()) {
     callTool,
     ...repositories,
     ...remoteStore(db),
+    completeAssignment: sqlite.transaction(completeAssignment).immediate,
     snapshot: (): Snapshot => sqlite.transaction(() => snapshot(db))(),
     history: (taskId?: string) => history(db, taskId),
     recordHook: (hook: HookEvent) => sqlite.transaction(() => recordHook(db, hook)).immediate(),

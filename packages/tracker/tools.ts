@@ -191,6 +191,12 @@ function update(db: Db, name: Exclude<WriteTool, 'register_task'>, input: unknow
     }
     case 'complete_task': {
       const { confirmed, summary } = toolSchemas.complete_task.parse(input);
+      // The dashboard may have completed the run while the agent was submitting it.
+      if (!confirmed && run.stage === 'completed') {
+        patch.summary = summary;
+        message = 'Updated completion summary';
+        break;
+      }
       const blocked = db
         .select()
         .from(attention)
@@ -225,7 +231,14 @@ export function writeTool(db: Db, name: WriteTool, input: unknown): WriteResult 
   const result = name === 'register_task' ? register(db, input, now) : update(db, name, input, now);
   const { run, message } = result;
   const receipt = randomUUID();
-  db.update(tasks).set({ updatedAt: now }).where(eq(tasks.id, run.taskId)).run();
+  db.update(tasks)
+    .set({
+      // The dashboard checks this version even when two writes share a millisecond.
+      updatedAt: sql`max(${tasks.updatedAt} + 1, ${now})`,
+      completedAt: name === 'register_task' || name === 'update_stage' ? null : undefined,
+    })
+    .where(eq(tasks.id, run.taskId))
+    .run();
   db.insert(events)
     .values({
       receipt,

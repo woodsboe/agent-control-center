@@ -49,6 +49,35 @@ export async function sync(req: Request) {
   return Response.json(jiraStatus());
 }
 
+const completionInput = z.strictObject({ taskId: z.uuid(), updatedAt: z.int().nonnegative() });
+export async function completeAssignment(req: Request) {
+  const headers = { 'Cache-Control': 'private, no-store' };
+  const fail = (status: number, error: string) => Response.json({ error }, { status, headers });
+  if (!isLocal(req)) return fail(403, 'Forbidden.');
+  if (req.headers.get('content-type')?.split(';')[0].trim() !== 'application/json')
+    return fail(415, 'Expected JSON.');
+  const input = completionInput.safeParse(await req.json().catch(() => null));
+  if (!input.success) return fail(400, 'Invalid assignment ID or update time.');
+  try {
+    req.signal.throwIfAborted();
+    const db = openTracker();
+    try {
+      const result = db.completeAssignment(input.data.taskId, input.data.updatedAt);
+      if (result === 'missing') return fail(404, 'Assignment not found.');
+      if (result === 'conflict')
+        return fail(
+          409,
+          'This assignment changed. Cancel and review the latest details before trying again.',
+        );
+      return Response.json(db.snapshot(), { headers });
+    } finally {
+      db.close();
+    }
+  } catch {
+    return fail(500, 'Could not mark the assignment complete. Try again.');
+  }
+}
+
 const issueInput = z.strictObject({ issue: z.string().max(4096) });
 export async function addJiraIssue(req: Request) {
   if (!isLocal(req)) return denied();

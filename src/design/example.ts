@@ -34,6 +34,35 @@ const cases = [
   ['Standalone', 'Organize migration notes', 'Personal', 'Planning', 'Idle', 'Codex', '1h'],
 ];
 export const referenceTime = Date.UTC(2026, 11, 15, 12);
+
+/** Simulate a dashboard confirmation without writing to the local tracker. */
+export function completeExample(data: Workspace, taskId: string): Workspace {
+  const now = referenceTime;
+  return {
+    ...data,
+    assignments: data.assignments.map((task) =>
+      task.id === taskId ? { ...task, completedAt: now, updatedAt: now } : task,
+    ),
+    runs: data.runs.map((run) =>
+      run.taskId === taskId
+        ? { ...run, stage: 'completed', activity: undefined, nextStep: undefined, updatedAt: now }
+        : run,
+    ),
+    attention: data.attention.filter(
+      (item) => item.taskId !== taskId || item.kind === 'permission',
+    ),
+    events: [
+      {
+        id: (data.events[0]?.id ?? 0) + 1,
+        taskId,
+        message: 'Marked assignment complete',
+        createdAt: now,
+      },
+      ...data.events,
+    ],
+  };
+}
+
 export function example(now = referenceTime): Workspace {
   const data: Workspace = {
     assignments: [],

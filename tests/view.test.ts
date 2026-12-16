@@ -27,6 +27,22 @@ describe('assignment groups', () => {
     }
   });
 
+  it('includes a completed import in the completed filter until an agent joins it', () => {
+    const data = example();
+    const [issue] = data.assignments;
+    issue.completedAt = issue.updatedAt;
+    const [run] = data.runs;
+    data.runs = [];
+    const [imported] = collect(data);
+    const filter = { ...initialFilter, stage: 'completed' };
+    expect(imported.complete).toBe(true);
+    expect(filterWork([imported], filter)).toEqual([imported]);
+    expect(filterWork([imported], { ...filter, state: 'unknown' })).toEqual([]);
+    expect(filterWork([imported], { ...filter, agent: run.sessionId! })).toEqual([]);
+    data.runs.push(run);
+    expect(collect(data)[0].complete).toBe(false);
+  });
+
   it('keeps unassigned registrations without counting them or hiding the linked run', () => {
     const data = example();
     const linked = data.runs[0];

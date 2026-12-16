@@ -26,7 +26,9 @@ export function collect(data: Snapshot): Work[] {
       contributions,
       agentCount: new Set(linked.map((run) => run.sessionId)).size,
       primaryRun: candidates.find((run) => run.stage !== 'completed') ?? candidates[0],
-      complete: !!contributions.length && contributions.every((r) => r.stage === 'completed'),
+      complete: contributions.length
+        ? contributions.every((r) => r.stage === 'completed')
+        : task.completedAt != null,
     };
   });
 }
@@ -57,7 +59,7 @@ export const initialFilter = {
 };
 export type Filters = typeof initialFilter;
 export function filterWork(items: Work[], f: Filters) {
-  const requiresRun = f.stage !== 'all' || f.agent !== 'all' || f.state !== 'all';
+  const filtersRuns = f.agent !== 'all' || f.state !== 'all';
   return items
     .filter(
       (t) =>
@@ -66,7 +68,7 @@ export function filterWork(items: Work[], f: Filters) {
           .join(' ')
           .toLowerCase()
           .includes(f.query.trim().toLowerCase()) &&
-        (!requiresRun ||
+        ((!filtersRuns && (f.stage === 'all' || (f.stage === 'completed' && t.complete))) ||
           t.contributions.some(
             (r) =>
               (f.stage === 'all' || r.stage === f.stage) &&
