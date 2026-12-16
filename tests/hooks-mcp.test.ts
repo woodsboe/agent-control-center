@@ -73,9 +73,28 @@ it('runs the installed CLI, MCP server and hooks in an isolated Codex home witho
       arguments: { run_id, stage: 'reviewing' },
     });
     expect(update.isError).toBeFalsy();
-    hook('Stop');
     const tracker = openTracker(data);
     try {
+      hook('PreToolUse', { tool_name: 'Bash', tool_use_id: 'start-server' });
+      hook('PermissionRequest', { tool_name: 'Bash' });
+      expect(tracker.snapshot()).toMatchObject({
+        sessions: [{ state: 'waiting' }],
+        attention: [{ kind: 'permission', runId: run_id }],
+      });
+      hook('PreToolUse', { tool_name: 'Bash', tool_use_id: 'check-server' });
+      expect(tracker.snapshot()).toMatchObject({
+        sessions: [{ state: 'running' }],
+        attention: [],
+        runs: [{ stage: 'reviewing' }],
+      });
+      hook('PostToolUse', { tool_name: 'Bash', tool_use_id: 'check-server' });
+      hook('PreToolUse', { tool_name: 'Bash', tool_use_id: 'short-command' });
+      hook('PermissionRequest', { tool_name: 'Bash' });
+      hook('PostToolUse', { tool_name: 'Bash', tool_use_id: 'start-server' });
+      expect(tracker.snapshot().sessions[0].state).toBe('waiting');
+      hook('PostToolUse', { tool_name: 'Bash', tool_use_id: 'short-command' });
+      expect(tracker.snapshot()).toMatchObject({ sessions: [{ state: 'running' }], attention: [] });
+      hook('Stop');
       const snapshot = tracker.snapshot();
       expect(snapshot.runs).toMatchObject([
         { id: run_id, sessionId: 'codex-session', stage: 'reviewing' },

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, desc, eq, isNull, lt, ne } from 'drizzle-orm';
 import type { Execution } from '../../src/domain/types';
 import type { Db } from './database';
 import { attention, events, projects, runs, sessions } from './schema';
@@ -14,6 +14,7 @@ export type HookEvent = {
   agentType?: string;
   cwd?: string;
   toolUseId?: string;
+  preToolHookId?: string;
   toolName?: string;
   receipt?: string;
   at: string | number;
@@ -52,6 +53,46 @@ function bindReceipt(db: Db, sessionId: string, receipt: string) {
     db.update(attention).set({ sessionId }).where(eq(attention.runId, run.id)).run();
   }
   return run;
+}
+
+// Codex can omit the tool ID on permission requests. A new start indicates
+// resumed work even when a long-running command never sends a completion.
+// Completions alone can belong to parallel calls, so also check the start.
+function clearResumedPermission(
+  db: Db,
+  sessionId: string,
+  turnId: string,
+  input: HookEvent,
+  createdAt: number,
+) {
+  const [request, other] = db
+    .select()
+    .from(attention)
+    .where(and(eq(attention.sessionId, sessionId), eq(attention.kind, 'permission')))
+    .limit(2)
+    .all();
+  if (!request || other || request.toolUseId !== null || request.createdAt >= createdAt) return;
+
+  if (input.event === 'PostToolUse') {
+    if (!input.preToolHookId) return;
+    // Require this exact invocation immediately before the prompt. Back-to-back
+    // starts make the association ambiguous, so wait for fresh activity.
+    const [start, prior] = db
+      .select({ hookId: events.hookId, message: events.message })
+      .from(events)
+      .where(
+        and(
+          eq(events.sessionId, sessionId),
+          eq(events.turnId, turnId),
+          lt(events.createdAt, request.createdAt),
+        ),
+      )
+      .orderBy(desc(events.id))
+      .limit(2)
+      .all();
+    if (start?.hookId !== input.preToolHookId || prior?.message === lifecycle.PreToolUse[1]) return;
+  }
+  db.delete(attention).where(eq(attention.id, request.id)).run();
 }
 
 export function recordHook(db: Db, input: HookEvent) {
@@ -162,14 +203,17 @@ export function recordHook(db: Db, input: HookEvent) {
     db.insert(attention)
       .values({ ...activity, id: randomUUID(), kind: 'permission', toolUseId: input.toolUseId })
       .run();
-  } else if (event === 'PostToolUse') {
-    // Parallel tools may finish while another invocation is waiting for input.
-    // Unidentified requests stay visible until a turn boundary.
-    if (input.toolUseId)
-      db.delete(attention)
+  } else if (event === 'PreToolUse' || event === 'PostToolUse') {
+    if (event === 'PostToolUse' && input.toolUseId) {
+      const result = db
+        .delete(attention)
         .where(and(permissions, eq(attention.toolUseId, input.toolUseId)))
         .run();
-  } else if (event !== 'PreToolUse') {
+      if (result.changes) return;
+    }
+    if (turnId && turnId === previous?.turnId)
+      clearResumedPermission(db, sessionId, turnId, input, createdAt);
+  } else {
     db.delete(attention).where(permissions).run();
   }
 }

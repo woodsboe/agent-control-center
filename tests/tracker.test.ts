@@ -120,6 +120,66 @@ it('binds delayed receipts without letting an old turn reclaim the session', () 
   });
 });
 
+it('clears a single unkeyed permission when the same turn resumes while the original command stays open', () => {
+  const { receipt, run_id } = tracker.callTool('register_task', { title: 'Preview' });
+  const turn = { turnId: 'current' };
+  hook('PostToolUse', { ...turn, receipt });
+  tracker.callTool('complete_task', { run_id, summary: 'Ready to review' });
+  const at = Date.now();
+  hook('PreToolUse', { ...turn, at, toolUseId: 'server' });
+  hook('PermissionRequest', { ...turn, at: at + 1 });
+  expect(tracker.snapshot().sessions[0].state).toBe('waiting');
+
+  // A parallel call finishing, a sibling, or a late event is not evidence of resumption.
+  hook('PostToolUse', { ...turn, at: at + 2, toolUseId: 'parallel' });
+  hook('PreToolUse', { ...turn, at: at + 3, agentId: 'child' });
+  hook('PreToolUse', { ...turn, at });
+  hook('PreToolUse', { turnId: 'old', at: at + 4 });
+  hook('PreToolUse', { at: at + 5 });
+  expect(tracker.snapshot().sessions.find((s) => s.id === 'root')?.state).toBe('waiting');
+
+  // A server can keep running for the rest of the turn, without a PostToolUse.
+  hook('PreToolUse', { ...turn, at: at + 15000, toolUseId: 'inspect' });
+  const data = tracker.snapshot();
+  expect(data.sessions.find((s) => s.id === 'root')?.state).toBe('running');
+  expect(data.attention).toMatchObject([{ kind: 'review', runId: run_id }]);
+  expect(data.runs[0].stage).toBe('awaiting_approval');
+  expect(data.events.some((e) => e.message === 'Permission requested in Codex')).toBe(true);
+});
+
+it('does not guess which of two overlapping tool starts requested permission', () => {
+  const at = Date.now();
+  const turnId = 'batch';
+  hook('PreToolUse', { turnId, at, id: 'one' });
+  hook('PreToolUse', { turnId, at: at + 1, id: 'two' });
+  hook('PermissionRequest', { turnId, at: at + 2 });
+  hook('PostToolUse', { turnId, at: at + 3, preToolHookId: 'two', toolUseId: 'second' });
+  expect(tracker.snapshot()).toMatchObject({
+    sessions: [{ state: 'waiting' }],
+    attention: [{ kind: 'permission' }],
+  });
+});
+
+it('leaves concurrent requests and explicit questions intact when a new tool starts', () => {
+  const { receipt, run_id } = tracker.callTool('register_task', { title: 'Parallel tools' });
+  const turnId = 'turn';
+  const pending = () =>
+    tracker
+      .snapshot()
+      .attention.map((a) => a.kind)
+      .sort();
+  hook('PostToolUse', { turnId, receipt });
+  tracker.callTool('report_blocker', { run_id, kind: 'question', summary: 'Which view?' });
+  hook('PermissionRequest', { turnId, toolUseId: 'keyed' });
+  hook('PermissionRequest', { turnId });
+  hook('PreToolUse', { turnId, toolUseId: 'unrelated', at: Date.now() + 1 });
+  expect(pending()).toEqual(['permission', 'permission', 'question']);
+  hook('PostToolUse', { turnId, toolUseId: 'keyed', at: Date.now() + 2 });
+  hook('PermissionRequest', { turnId, at: Date.now() + 3 });
+  hook('PreToolUse', { turnId, toolUseId: 'other', at: Date.now() + 4 });
+  expect(pending()).toEqual(['permission', 'permission', 'question']);
+});
+
 it('keeps parallel permission requests visible until the matching tool finishes or the turn ends', () => {
   hook('PermissionRequest', { toolUseId: 'one' });
   hook('PermissionRequest', { toolUseId: 'two' });

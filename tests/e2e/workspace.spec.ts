@@ -68,6 +68,27 @@ test('walk from an empty dashboard to parallel live assignments and back to the 
     const dialog = page.getByRole('dialog', { name: 'Assignment details' });
     await expect(dialog.getByRole('link', { name: /Open in Codex/ })).toHaveCount(2);
     await expect(dialog.getByRole('progressbar').first()).toHaveAttribute('aria-valuenow', '3');
+    const turn = { sessionId: sample.sessions[0].threadId, turnId: 'live-preview' };
+    const status = dialog.getByText('Running', { exact: true });
+    tracker.recordHook({
+      ...turn,
+      id: randomUUID(),
+      at: Date.now(),
+      event: 'PreToolUse',
+      toolUseId: 'server',
+    });
+    tracker.recordHook({ ...turn, id: randomUUID(), at: Date.now(), event: 'PermissionRequest' });
+    await expect(dialog.getByText('Permission requested in Codex')).toBeVisible();
+    await expect(dialog.getByText('Waiting', { exact: true })).toBeVisible();
+    tracker.recordHook({
+      ...turn,
+      id: randomUUID(),
+      at: Date.now(),
+      event: 'PreToolUse',
+      toolUseId: 'inspect',
+    });
+    await expect(dialog.getByText('Permission requested in Codex')).toHaveCount(0);
+    await expect(status).toHaveCount(2);
     await dialog.getByRole('tab', { name: 'History' }).click();
     await expect(
       dialog.getByRole('listitem').filter({ hasText: 'Joined assignment' }),

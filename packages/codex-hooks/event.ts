@@ -66,13 +66,13 @@ export function parseHook(value: unknown, now = Date.now()): HookEvent | undefin
   const toolName = identifier(raw.tool_name);
   // Retries of the same tool invocation should not add activity twice. Session
   // lifecycle and permission events can legitimately recur in the same turn.
-  const id = toolUseId
-    ? createHash('sha256')
-        .update(JSON.stringify([event, sessionId, agentId, turnId, toolUseId]))
-        .digest('hex')
-    : randomUUID();
+  const toolEventId = (name: string) =>
+    createHash('sha256')
+      .update(JSON.stringify([name, sessionId, agentId, turnId, toolUseId]))
+      .digest('hex');
   return {
-    id,
+    id: toolUseId ? toolEventId(event) : randomUUID(),
+    preToolHookId: event === 'PostToolUse' && toolUseId ? toolEventId('PreToolUse') : undefined,
     event,
     sessionId,
     turnId,
