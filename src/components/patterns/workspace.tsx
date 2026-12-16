@@ -37,6 +37,8 @@ import { collect, sessionLabel, type Work } from '@/domain/view';
 import type { Workspace as Model } from '@/domain/workspace';
 import { AssignmentDetails, AssignmentList, type LoadHistory } from './assignments';
 import { AddJiraIssueDialog, type AddJiraIssue } from './add-jira-issue';
+import { DeveloperTools, type DeveloperToolsProps } from './developer-tools';
+import { Connections } from './remote-settings';
 import { ActivityTimeline, AttentionQueue, Handoff, StatusIndicator, TimeAgo } from './activity';
 import s from './workspace.module.css';
 
@@ -248,8 +250,10 @@ function Preferences({
   dark,
   toggleTheme,
   refresh,
+  developerTools,
 }: {
   data: Model;
+  developerTools: DeveloperToolsProps;
   dark: boolean;
   toggleTheme: () => void;
   refresh?: () => Promise<void>;
@@ -268,6 +272,10 @@ function Preferences({
           Dark mode
         </Switch>
       </Panel>
+      <Panel title="Developer tools">
+        <DeveloperTools {...developerTools} />
+      </Panel>
+      {developerTools.client.remote && <Connections client={developerTools.client.remote} />}
       <Panel title="Codex tracking">
         {rows.map(([name, ok]) => (
           <div className={s.prefRow} key={name}>
@@ -347,6 +355,7 @@ export function Loading({ failed = false }: { failed?: boolean }) {
 
 export type WorkspaceProps = {
   data: Model;
+  developerTools: DeveloperToolsProps;
   now: number;
   connected: boolean;
   dark: boolean;
@@ -358,6 +367,7 @@ export type WorkspaceProps = {
 };
 export function Workspace({
   data,
+  developerTools,
   now,
   connected,
   dark,
@@ -531,7 +541,9 @@ export function Workspace({
             <AttentionQueue data={data} items={attention} open={open} />
           )}
           {view === 'Activity' && <ActivityTimeline {...{ events, now, data, open }} />}
-          {view === 'Settings' && <Preferences {...{ data, dark, toggleTheme, refresh }} />}
+          {view === 'Settings' && (
+            <Preferences {...{ data, dark, toggleTheme, refresh, developerTools }} />
+          )}
         </main>
       </div>
       {adding && (
@@ -557,6 +569,7 @@ export function Workspace({
       {current && (
         <AssignmentDetails
           key={current.id}
+          developerTools={developerTools}
           data={data}
           task={current}
           now={now}

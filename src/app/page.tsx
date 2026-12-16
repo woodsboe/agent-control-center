@@ -4,6 +4,8 @@ import { I18nProvider } from 'react-aria-components';
 import { Workspace, Loading } from '@/components/patterns/workspace';
 import type { AddJiraIssue } from '@/components/patterns/add-jira-issue';
 import type { Workspace as Model } from '@/domain/workspace';
+import { defaultTerminal } from '@/domain/repositories';
+import { readTerminal, repositoryClient, saveTerminal } from './repositories';
 
 async function loadHistory(taskId: string, signal: AbortSignal): Promise<Model['events']> {
   const result = await fetch('/api/history?' + new URLSearchParams({ taskId }), { signal });
@@ -13,10 +15,12 @@ async function loadHistory(taskId: string, signal: AbortSignal): Promise<Model['
 
 export default function Page() {
   const [data, setData] = useState<Model>();
+  const [terminal, setTerminal] = useState(defaultTerminal);
   const [failed, setFailed] = useState(false),
     [now, setNow] = useState(0),
     [dark, setDark] = useState(false);
   useEffect(() => {
+    setTerminal(readTerminal());
     setDark(document.documentElement.dataset.theme === 'dark');
     const source = new EventSource('/api/events');
     const timer = setInterval(() => setNow(Date.now()), 15000);
@@ -71,6 +75,14 @@ export default function Page() {
       {data ? (
         <Workspace
           {...{ data, now, dark, toggleTheme, refresh, addIssue, loadHistory }}
+          developerTools={{
+            client: repositoryClient,
+            preference: terminal,
+            change: (value) => {
+              setTerminal(value);
+              saveTerminal(value);
+            },
+          }}
           connected={!failed}
         />
       ) : (

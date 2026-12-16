@@ -1,0 +1,180 @@
+import { ExternalLink } from 'lucide-react';
+import { Badge, Button, type BadgeTone } from '@/components/ui';
+import { remoteStaleMs, type ProductionSummary, type RemoteState } from '@/domain/remote';
+import { TimeAgo } from './activity';
+import s from './remote.module.css';
+
+const states = {
+  live: ['Live', 'success'],
+  partial: ['Partially live', 'warning'],
+  failed: ['Failed', 'danger'],
+  rolled_back: ['Rolled back', 'danger'],
+  unknown: ['Unknown', 'neutral'],
+  staging: ['Staging', 'info'],
+  deployed: ['Deployed', 'warning'],
+  pending: ['Pending', 'warning'],
+  deploying: ['Deploying', 'info'],
+  excluded: ['Excluded', 'neutral'],
+} satisfies Record<ProductionSummary['status'], [string, BadgeTone]>;
+
+function Status({ status }: { status: ProductionSummary['status'] }) {
+  const [label, tone] = states[status];
+  return (
+    <Badge dot tone={tone}>
+      {label}
+    </Badge>
+  );
+}
+
+function expired(checkedAt: number | undefined, now: number) {
+  return checkedAt == null || now - checkedAt >= remoteStaleMs;
+}
+
+export function productionLabel(summary: ProductionSummary, now: number) {
+  if (summary.live && expired(summary.checkedAt, now)) return 'Production unverified';
+  if (summary.status === 'partial') return summary.live + '/' + summary.total + ' live';
+  return 'Production · ' + states[summary.status][0];
+}
+
+export function ProductionStatus({ summary, now }: { summary: ProductionSummary; now: number }) {
+  const stale = summary.live > 0 && expired(summary.checkedAt, now);
+  const status = stale ? 'unknown' : summary.status;
+  return (
+    <div className={s.panel}>
+      <div className={s.heading}>
+        <h3>Production</h3>
+        <Status status={status} />
+      </div>
+      <div className={s.small}>
+        {stale
+          ? 'Verification expired. Refresh to check the current release.'
+          : status === 'excluded'
+            ? 'No production deployment required.'
+            : summary.live +
+              ' of ' +
+              summary.total +
+              (summary.total === 1 ? ' service' : ' services') +
+              ' live' +
+              (status === 'unknown' ? ' · Verification incomplete' : '')}
+      </div>
+    </div>
+  );
+}
+
+const reviews = {
+  approved: 'Approved',
+  pending: 'Review pending',
+  changes: 'Changes requested',
+  unknown: 'Review unknown',
+};
+const prStates = { draft: 'Draft', open: 'Open', merged: 'Merged', closed: 'Closed' };
+const providers = {
+  vercel: 'Vercel',
+  custom: 'Version endpoint',
+  none: 'Git only',
+  unconfigured: 'Unconfigured',
+};
+
+function Link({ url, children }: { url: string; children: string }) {
+  return (
+    <a target="_blank" rel="noreferrer" href={url}>
+      {children} <ExternalLink size={12} aria-hidden />
+    </a>
+  );
+}
+
+export function RemoteEvidence({
+  state,
+  now,
+  edit,
+  busy,
+}: {
+  state: RemoteState;
+  now: number;
+  edit: () => void;
+  busy: boolean;
+}) {
+  const { config, git, deployment, checkedAt } = state;
+  if (!config) return null;
+  const pr = git?.ambiguous ? undefined : git?.pr;
+  const provider = config.url.startsWith('https://github.com/') ? 'GitHub' : 'Azure DevOps';
+  const excluded = config.deployment.provider === 'none';
+  const stale = state.stale || !!state.error || expired(checkedAt, now);
+  const status = excluded ? 'excluded' : stale ? 'unknown' : (deployment?.status ?? 'unknown');
+  const release = deployment?.releaseSha;
+  const tracked = deployment?.targetSha ?? pr?.mergeCommit ?? pr?.head ?? config.commit;
+  return (
+    <div className={s.panel}>
+      <div className={s.heading}>
+        <Link url={config.url}>{provider}</Link>
+        <Button size="sm" variant="ghost" onPress={edit} isDisabled={busy}>
+          Edit
+        </Button>
+      </div>
+      {stale && (
+        <span className={s.error} role="alert">
+          {state.error || 'Verification expired. Refresh to check again.'}
+          {git && ' Showing cached Git details.'}
+        </span>
+      )}
+      {pr ? (
+        <div className={s.inline}>
+          <Link url={pr.url}>{'PR #' + pr.number + ' · ' + prStates[pr.state]}</Link>
+          <span className={s.review}>{reviews[pr.review]}</span>
+        </div>
+      ) : (
+        <div className={s.small}>
+          {config.pr
+            ? 'PR #' + config.pr + ' unavailable'
+            : git?.ambiguous
+              ? 'Could not match this revision. Enter a pull request number.'
+              : git?.branchCommit && git.branchCommit === config.commit
+                ? 'Pushed · ' + config.branch
+                : config.branch
+                  ? 'Tracking ' + config.branch
+                  : 'Tracking a specific commit'}
+        </div>
+      )}
+      {tracked && <code title={tracked}>Tracked · {tracked.slice(0, 7)}</code>}
+      {git?.ci && !git.ambiguous && (
+        <Link url={git.ci.url}>
+          {'Latest ' + (provider === 'GitHub' ? 'workflow' : 'pipeline') + ' · ' + git.ci.state}
+        </Link>
+      )}
+      <div className={s.heading}>
+        <Status status={status} />
+        <span className={s.small} title={!stale ? release : undefined}>
+          {providers[config.deployment.provider]}
+          {!stale && release && ' · ' + release.slice(0, 7)}
+        </span>
+      </div>
+      {!stale && deployment && <span className={s.small}>{deployment.detail}</span>}
+      {!stale && (deployment?.productionUrl || deployment?.deploymentUrl) && (
+        <div className={s.links}>
+          {deployment.productionUrl && <Link url={deployment.productionUrl}>Production site</Link>}
+          {deployment.deploymentUrl && (
+            <Link url={deployment.deploymentUrl}>
+              {config.deployment.provider === 'custom' ? 'Version endpoint' : 'Deployment'}
+            </Link>
+          )}
+        </div>
+      )}
+      <div className={s.small}>
+        {!stale && deployment?.deployedAt && (
+          <>
+            Deployed <TimeAgo time={deployment.deployedAt} now={now} />
+            {now - deployment.deployedAt >= 60000 && ' ago'} ·{' '}
+          </>
+        )}
+        {checkedAt ? (
+          <>
+            {stale ? 'Last checked' : 'Checked'} <TimeAgo time={checkedAt} now={now} />
+            {now - checkedAt >= 60000 && ' ago'}
+          </>
+        ) : (
+          'Awaiting verification'
+        )}
+      </div>
+    </div>
+  );
+}

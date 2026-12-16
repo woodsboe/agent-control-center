@@ -24,6 +24,7 @@ const instructions = `## Assignment tracking
 
 Use the agent_control_center MCP server for substantive work when available.
 - Register once per assignment and agent with register_task. Supply a concise title and project. Include a Jira key only when known, or pass task_id to join an existing assignment.
+- Use link_repository with your run_id and the absolute path of each Git checkout you work in for this assignment. Include a role such as Frontend or Backend when known. Skip unrelated checkouts and repositories used only for reference.
 - Reuse the returned run_id across follow-ups to the same assignment. Use update_stage at lifecycle changes and update_progress for milestones, current activity and next steps.
 - Use report_blocker for questions or blockers, resolve_blocker when cleared, and add_deliverable for safe links.
 - Use complete_task only when work is ready for human review. Only set confirmed after explicit user acceptance.

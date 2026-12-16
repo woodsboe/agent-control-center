@@ -24,6 +24,7 @@ function receiptIn(value: unknown) {
 const writes = new Set(
   [
     'register_task',
+    'link_repository',
     'update_stage',
     'update_progress',
     'report_blocker',

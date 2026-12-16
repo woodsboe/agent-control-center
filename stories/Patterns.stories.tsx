@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { fn, expect, within, userEvent } from 'storybook/test';
 import { example, referenceTime } from '@/design/example';
 import { figmaDesign } from '@/design/figma';
+import { exampleDeveloperTools } from '@/design/repositories';
 import { collect, initialFilter, executionStates } from '@/domain/view';
 import {
   AssignmentDetails as Details,
@@ -135,7 +136,14 @@ export const AssignmentDetails: Story = {
     return (
       <>
         <button onClick={() => set(true)}>Inspect assignment</button>
-        {visible && <Details {...{ task, data }} now={referenceTime} close={() => set(false)} />}
+        {visible && (
+          <Details
+            developerTools={exampleDeveloperTools()}
+            {...{ task, data }}
+            now={referenceTime}
+            close={() => set(false)}
+          />
+        )}
       </>
     );
   },

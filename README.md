@@ -17,6 +17,26 @@ Open [the dashboard](http://127.0.0.1:4120). For a production build run `pnpm bu
 
 To connect Codex, follow [the tracking guide](docs/tracking.md). Use `pnpm tracker doctor` to verify local configuration. Live tracking starts with new events after the hooks have been reviewed in Codex. The Agents view includes sessions without registered assignments. A registration attaches to the session when Codex supplies the matching MCP receipt. Unmatched runs remain unassigned.
 
+## Local Git and terminals
+
+Open an assignment and choose **Git & deployments → Link repository**. Paste an absolute path or a path beginning with `~/`. You can start in a subfolder. Git resolves the checkout root. Add an optional role such as Frontend or Backend and repeat for each relevant checkout. Worktrees share a repository panel with their main checkout. Independent clones count separately.
+
+The **Git & deployments** tab checks local status on opening, on window focus, every 30 seconds while visible and when you choose **Refresh**. Ahead and behind counts use the last locally fetched upstream. The dashboard never fetches, changes branches or edits files. A branch switch preserves the original revision. If a folder disappears, its last recorded details remain available. **More… → Unlink checkout** removes the association and leaves the folder intact.
+
+Choose **Settings → Developer tools** to select an installed terminal. Warp supports **New tab** and **New window**. iTerm2 and Terminal follow their app preferences. The choice is saved in this browser. **Test terminal** opens your home folder. Each checkout offers **Copy path** and **More…** for another terminal or Finder. Opening rechecks the saved checkout first.
+
+For Codex-assisted linking, restart Codex to load the updated local MCP server. The server asks agents to use [`link_repository`](docs/tracking.md) for each relevant checkout. To update the managed instructions in your Codex home as well, run `pnpm tracker install --dry-run` followed by `pnpm tracker install` before restarting. Older assignments can be linked manually. Absolute paths and Git metadata are stored in the local database. Dashboard snapshots include repository and worktree counts and, when configured, the production summary.
+
+## Remote Git and production
+
+Open **Git & deployments → Track remote** on each linked checkout. Review the suggested GitHub or Azure DevOps URL and choose a pull request or a specific commit. Choose **Save and check** to start read-only tracking. The assignment shows review and CI status, the tracked revision, and separate production evidence for each service. Choose **Edit → Remove tracking** to keep just the local checkout.
+
+Public GitHub works without setup. For private repositories across personal and organization accounts, open **Settings → Connections → GitHub → Add owner**. Add one [fine-grained token per GitHub owner](docs/remote-tracking.md#use-multiple-github-owners). Automatic selection uses the repository owner and then the default account. To override both, [choose a GitHub account for the project folder](docs/remote-tracking.md#choose-a-github-account-for-a-project-folder) in **Track remote** or **Edit**. The [provider setup guide](docs/remote-tracking.md) also covers Azure DevOps, Vercel and HTTPS version endpoints.
+
+The dashboard only marks an assignment **Live** when fresh production checks cover every required service. A merged PR or successful build alone cannot establish that.
+
+See the [Git & deployments design](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=47-9172) and the [interactive stories](http://127.0.0.1:6006/?path=/story/patterns-git-deployments--multiple-services).
+
 ## Design system
 
 Open the [editable Figma dashboard](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=7-2) and run `pnpm storybook` to browse the [component catalog](http://127.0.0.1:6006) or [populated example](http://127.0.0.1:6006/?path=/story/screens-workspace--dashboard). No live Jira data or credentials are required by Storybook.
@@ -50,6 +70,8 @@ The local data directory defaults to `~/Library/Application Support/Agent Contro
 
 The browser uses `GET /api/events` for current snapshots and changes. Reconnection supplies the latest full state. Use `/api/snapshot`, `/api/assignments`, `/api/sessions`, `/api/attention` and `/api/history` for JSON reads. History includes the 200 latest events. Use `/api/history?taskId=<UUID>` or MCP `get_task` to see the last 200 events for one assignment, even after they leave the global feed.
 
+`POST /api/repositories` accepts a JSON `action`. Use `link`, `refresh`, `unlink` and `open` with the assignment’s `taskId`. Only `link` accepts a folder path. Opening and unlinking require an existing checkout ID. The `terminals` and `test` actions support Developer tools.
+
 `POST /api/jira/issues` accepts JSON such as `{"issue":"APP-123"}` and returns the local assignment. A new assignment returns HTTP 201 and an existing assignment returns HTTP 200. `POST /api/jira/refresh` refreshes the local cache. Jira receives GET requests only. Use the local MCP tools to report progress. The server requires a local Host and same-origin browser requests.
 
 For consistent backups, use SQLite's online backup while the tracker is active. Set the destination to a private directory outside the repository.
@@ -67,4 +89,4 @@ pnpm exec playwright install chromium
 pnpm check
 ```
 
-If Chrome is already installed, use `PW_CHANNEL=chrome pnpm check`. The checks cover TypeScript, unit and integration tests, Storybook browser tests with accessibility failures enabled, static Storybook and Next.js builds, and Playwright against an isolated production server on port 4129. The tests use temporary workspaces and simulated Jira responses.
+If Chrome is already installed, use `PW_CHANNEL=chrome pnpm check`. The checks cover TypeScript, unit and integration tests, Storybook browser tests with accessibility failures enabled, static Storybook and Next.js builds, and Playwright against an isolated production server on port 4129. The tests use temporary workspaces and simulated Jira, Git and deployment provider responses.

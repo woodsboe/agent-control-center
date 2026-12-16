@@ -1,0 +1,106 @@
+# Remote Git and production
+
+## Track an assignment
+
+1. Open **Git & deployments** and link each local repository or worktree. Label checkouts by role, such as Frontend and Backend.
+2. Choose **Track remote**. Review the suggested origin or enter the HTTPS repository URL without credentials. Suggestions come from local Git configuration. Provider requests begin when you choose **Save and check**.
+3. Choose **Pull request** to follow a PR by number as it changes. Choose **Specific commit** to pin a full 40-character SHA. The optional source branch enables PR discovery. The pinned revision stays fixed when the checkout changes. Use **Edit → Use current checkout** to update it.
+4. Choose **Vercel** or **Version endpoint** for a deployed service. **Set up later** keeps the release unverified. Choose **No deployment required** only for work that needs no release, such as a documentation-only repository.
+5. Choose **Save and check**. Repeat for each service. **Refresh** rechecks local Git and configured remotes. **Edit → Remove tracking** clears that checkout’s remote configuration and saved checks. Unlinking the checkout also clears them.
+
+Discovery requires an exact source branch and head SHA match. If the branch was reused, the match changes, or discovery is inconclusive, enter the PR number. A matched PR must merge before release verification can use its merge SHA. This supports squash merges. A pinned commit without a matched PR can be checked directly.
+
+Review status summarizes votes. Branch policies can impose other requirements. CI shows the latest matching GitHub Actions workflow or the most recent matching Azure pipeline among 100 recent repository builds. Optional checks may be absent when access is limited or no matching run is available.
+
+## Connect providers on this Mac
+
+Use **Settings → Connections** to see configured providers. Run the relevant commands from the dashboard project, with the same data directory as the running app. Enter each token at the hidden prompt. Keep tokens out of commands, URLs, chats and tracked files.
+
+| Provider              | Setup command                      | Access used                                                                                                                                                                                                                                                                                 |
+| --------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub.com            | `pnpm remote setup github <owner>` | Public repositories can use anonymous access. For private repositories or higher limits, grant read access to Contents, [Pull requests](https://docs.github.com/en/rest/pulls/pulls) and [Actions](https://docs.github.com/en/rest/actions/workflow-runs) for the selected repositories.    |
+| Azure DevOps Services | `pnpm remote setup azure`          | Use a PAT with [Code](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-requests?view=azure-devops-rest-7.1) and [Build](https://learn.microsoft.com/en-us/rest/api/azure/devops/build/builds/list?view=azure-devops-rest-7.1) read access to the project. |
+| Vercel                | `pnpm remote setup vercel`         | The token must be able to read the project’s production alias, deployments and rolling release information.                                                                                                                                                                                 |
+
+Setup verifies that macOS Keychain saved the complete token. **Configured** means the local connection was saved. **Save and check** tests provider access for the selected repository. Repeat setup to rotate a token. Use **Manage** for GitHub removal commands or run `pnpm remote remove azure` or `pnpm remote remove vercel` for the other providers. Select **Refresh** after a change.
+
+The dashboard stores connection flags, GitHub owners, the default account selection, display names and approved version URLs in `remote.json` in its data directory. Each GitHub owner and the original GitHub token have separate Keychain entries for that directory. The local SQLite database stores remote mappings and the latest evidence. Assignment lists receive only aggregate production status, counts and freshness. The dashboard uses read-only provider requests. Removing a local mapping leaves the repository, PR and deployment untouched.
+
+### Use multiple GitHub owners
+
+A repository’s owner is the first part after `github.com/`. For `https://github.com/studio-north/shop`, use `studio-north`. For a personal repository, use the account’s username. Repositories under the same owner share one token.
+
+1. Open **Settings → Connections → GitHub → Add owner**. Enter the username or organization name.
+2. Choose **Create a fine-grained token**. Review the resource owner and read-only permissions on GitHub, select the repositories to track and set an expiration. [GitHub’s token guide](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) covers organization approval. Pending tokens can only read public resources.
+3. Copy the generated command and run it in the dashboard project. Paste the token only at the hidden terminal prompt. Repeat for each owner. For example, these commands set up one personal account and two organizations.
+
+```sh
+pnpm remote setup github jules
+pnpm remote setup github studio-north
+pnpm remote setup github example
+```
+
+4. Choose **Refresh** in Connections. In **Git & deployments**, choose **Track remote** or **Edit**. For a GitHub URL, **GitHub account** shows the project’s selection. **Automatic** previews which connection the next check will use. Refresh an existing assignment to check immediately.
+
+**Choose a default account.** In **Settings → Connections → GitHub**, choose **Manage** beside an account, then **Make default**. The **Default** badge moves to that account. When automatic selection finds no matching owner, the next check uses the default. The preview marks these matches with **(default)**. Changing the default leaves tokens, permissions and project choices intact.
+
+**How automatic selection works.** Owner names match exactly, ignoring capitalization. If you choose `@jules` as the default, repositories under a configured `@studio-north` still use the `@studio-north` token for GitHub reads and commit comparisons. The selected token must have access to the repository. A missing, rejected or rate-limited token never triggers a retry with another account. A failed check hides earlier Live evidence for the affected service.
+
+**Switch back.** If you configured a token with `pnpm remote setup github` without an owner, it starts as **Default token**. After you select an owner, it appears as **Original token**. Choose **Manage → Make default** on that entry to restore it. If you have only named owners, choose **Manage → Clear default** on the current default to use public access for unmatched repositories. Removing the selected owner restores the original token if present, or public access otherwise.
+
+**Rename a connection.** Under **Settings → Connections → GitHub**, choose **Manage** beside an owner or **Default token**. Enter a **Display name** and choose **Save name** or press Enter. Clear the field and save to restore the original label. The name appears alongside the real owner or default label in Settings and in the repository preview. It stays local to this dashboard, survives token replacement and leaves repository matching unchanged. Removing a connection also clears its name.
+
+**Replace or remove one owner.** Under **Manage**, repeat the owner’s setup command to replace its token. Use `pnpm remote remove github studio-north` to remove only that owner from this Mac. Automatic selection will use the default token if present, or anonymous access. Projects explicitly assigned to that account will report it as unavailable. To revoke the token on GitHub as well, delete it in GitHub settings.
+
+See the [default account designs](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=60-9572), [display name designs](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=54-9515), [GitHub owner designs](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=51-9319) and [interactive Storybook examples](http://127.0.0.1:6006/?path=/story/patterns-github-owners--make-default).
+
+### Choose a GitHub account for a project folder
+
+1. In **Git & deployments**, choose **Track remote** or **Edit** for the checkout. Enter the GitHub repository URL. If you have no connections yet, [add a GitHub owner](#use-multiple-github-owners) first.
+2. Under **GitHub account**, select a saved connection. Review the project folder shown beneath the picker and choose **Save and check**.
+3. To remove the override, choose **Automatic** and save again. The preview shows the matching owner, default account or public access.
+
+The selected connection takes priority over both owner matching and the default account. The dashboard stores its identifier in local SQLite by the main project folder. All assignments and linked worktrees for that folder share the choice. Separate clones of the same GitHub repository can use different accounts. Removing a tracking link preserves the folder preference. Other checkouts use the choice on their next check.
+
+Changing the display name or replacing the token preserves the selection. If you remove a selected connection, checks stop until you reconnect it or save another choice. This also applies to the original token when explicitly selected. Azure DevOps uses its own connection.
+
+See the [project folder design](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=62-9725) and [interactive account picker](http://127.0.0.1:6006/?path=/story/patterns-github-owners--project-override).
+
+## Verify Vercel
+
+Enter the project ID (`prj_…`), team ID when needed (`team_…`) and production hostname, such as `shop.example.com`. The dashboard resolves the [active alias](https://vercel.com/docs/rest-api/aliases/get-an-alias), checks the [deployment](https://vercel.com/docs/rest-api/deployments/list-deployments) belongs to that project and repository, and verifies its commit. Live requires a ready, promoted production deployment without an [active rolling release](https://vercel.com/docs/rest-api/rolling-release/get-the-active-rolling-release-information-for-a-project).
+
+If a CLI deployment lacks native Git source information, supply trusted deployment metadata with `accRepository` set to the canonical HTTPS repository URL and `gitCommitSha` set to the full source SHA. Missing or conflicting source information prevents verification. Vercel verifies the release serving that domain. For per-feature enablement, use an endpoint that reports the feature state.
+
+## Verify an HTTPS version endpoint
+
+Use a trusted, public endpoint that reports the version currently serving requests. Approve its exact URL locally before selecting it on the checkout.
+
+```sh
+pnpm remote allow https://api.example.com/version
+```
+
+Return HTTP 200 with a fresh `application/json` response of at most 64 KiB. Match the repository URL saved on the checkout exactly. For example, a backend can return the following response.
+
+```json
+{
+  "repository": "https://dev.azure.com/org/app/_git/api",
+  "sha": "8b19c741dfb0132c3ad6551e56c0b12449bfa9f3",
+  "environment": "production",
+  "status": "live",
+  "enabled": true,
+  "deployedAt": 1797336000000
+}
+```
+
+Use `production` or `staging` for the environment. Supported statuses are `live`, `deployed`, `deploying`, `failed` and `rolled_back`. Optional `enabled: false` keeps a live release at **Deployed** when the feature is off. Optional `deployedAt` uses Unix milliseconds.
+
+Requests carry no credentials and follow no redirects. Use a public DNS name over standard HTTPS, without user information, query strings or fragments. The response must have an absent or zero `Age` header. Use `pnpm remote disallow https://api.example.com/version` to revoke approval.
+
+## Read the result
+
+- **Live** requires the tracked revision itself or a descendant verified by the Git provider, plus current production evidence. Ancestry alone cannot detect a later revert or prove end-user behavior. A successful build, preview or staging release does not establish production traffic.
+- **Partially live** means some required services are live and others are pending or in progress. Failures, rollbacks and unknowns take precedence. Check individual service cards for details.
+- Worktrees targeting the same repository and deployment destination count once. Each tracked revision for that service must be covered. Once tracking is enabled, other linked repositories without configuration count as unknown. Excluded services do not count toward the total.
+- **Rolled back** can be reported explicitly by the version endpoint or inferred when a previously live change is replaced by an earlier ancestor.
+- While a dashboard stream is connected, checks normally repeat every five minutes, including completed assignments. A failed verification immediately clears current live status. After ten minutes without fresh proof, verification expires even if the dashboard has disconnected. Check connection settings and use **Refresh** to retry.

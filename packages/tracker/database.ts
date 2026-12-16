@@ -48,6 +48,23 @@ const migrations = [
    ALTER TABLE attention_items ADD COLUMN toolUseId TEXT;
    CREATE INDEX events_by_turn ON activity_events(sessionId, turnId) WHERE turnId IS NOT NULL;
    CREATE INDEX events_by_task ON activity_events(taskId, createdAt DESC, id DESC);`,
+  `ALTER TABLE assignments ADD COLUMN completedAt INTEGER;`,
+  `CREATE TABLE assignment_repositories (
+     id TEXT PRIMARY KEY NOT NULL, taskId TEXT NOT NULL REFERENCES assignments(id),
+     runId TEXT REFERENCES assignment_runs(id), role TEXT,
+     path TEXT NOT NULL, mainPath TEXT NOT NULL, repository TEXT NOT NULL,
+     originalBranch TEXT, originalCommit TEXT, branch TEXT, revision TEXT,
+     changed INTEGER NOT NULL, upstream TEXT, ahead INTEGER, behind INTEGER,
+     linked INTEGER NOT NULL, checkedAt INTEGER NOT NULL,
+     UNIQUE (taskId, path)
+   );`,
+  `CREATE TABLE assignment_remotes (
+     id TEXT PRIMARY KEY NOT NULL REFERENCES assignment_repositories(id) ON DELETE CASCADE,
+     version TEXT NOT NULL, state TEXT NOT NULL
+   );`,
+  `CREATE TABLE github_project_accounts (
+     mainPath TEXT PRIMARY KEY NOT NULL, owner TEXT
+   );`,
 ];
 
 export type Db = BetterSQLite3Database;

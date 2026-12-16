@@ -90,6 +90,8 @@
   font: var(--type-code);
 }
 .identity > span {
+  flex-wrap: wrap;
+  row-gap: 0;
   font-family: var(--font-sans);
   margin-bottom: 3px;
 }

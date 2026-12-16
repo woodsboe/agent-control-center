@@ -1,21 +1,46 @@
-import { desc, eq } from 'drizzle-orm';
+import { countDistinct, desc, eq, sql } from 'drizzle-orm';
 import type { Snapshot } from '../../src/domain/types';
 import type { Db } from './database';
-import { attention, deliverables, events, jira, runs, sessions, tasks } from './schema';
+import { productionByTask, productionSummary } from './remote';
+import {
+  attention,
+  deliverables,
+  events,
+  jira,
+  repositoryLinks,
+  runs,
+  sessions,
+  tasks,
+} from './schema';
 
 const STALE_AFTER_MS = 15 * 60 * 1000;
 
-export function assignments(db: Db) {
+export function assignments(db: Db, taskId?: string) {
+  const grouped = productionByTask(db, taskId);
+  const now = Date.now();
+  // Snapshots and MCP reads expose counts only. Local paths belong in assignment details.
   return db
-    .select({ task: tasks, issue: jira.issue })
+    .select({
+      task: tasks,
+      issue: jira.issue,
+      repositories: countDistinct(repositoryLinks.mainPath),
+      worktrees: sql<number>`coalesce(sum(${repositoryLinks.linked}), 0)`,
+    })
     .from(tasks)
     .leftJoin(jira, eq(jira.key, tasks.jiraKey))
+    .leftJoin(repositoryLinks, eq(repositoryLinks.taskId, tasks.id))
+    .where(taskId ? eq(tasks.id, taskId) : undefined)
+    .groupBy(tasks.id)
     .orderBy(desc(tasks.updatedAt))
     .all()
-    .map(({ task, issue }) => ({
+    .map(({ task, issue, repositories, worktrees }) => ({
       ...task,
       jiraKey: task.jiraKey ?? undefined,
       jira: issue ?? undefined,
+      ...(repositories ? { git: { repositories, worktrees } } : {}),
+      ...(grouped.has(task.id)
+        ? { production: productionSummary(grouped.get(task.id)!, repositories, now) }
+        : {}),
     }));
 }
 

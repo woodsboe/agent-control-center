@@ -105,8 +105,27 @@ describe('opt-in Codex integration', () => {
     expect(readdirSync(home)).toEqual(['AGENTS.override.md']);
     applyChanges(changes);
     expect(read('AGENTS.override.md')).toContain('register_task');
+    expect(read('AGENTS.override.md')).toContain('link_repository');
     applyChanges(planChanges(false));
     expect(read('AGENTS.override.md')).toBe('Existing override');
+  });
+
+  it('updates only managed tracking guidance when adding repository support', () => {
+    const original = 'Personal instructions.\n\n';
+    const after = '\n\nProject guidance.';
+    writeFileSync(
+      path('AGENTS.md'),
+      original +
+        '<!-- BEGIN Agent Control Center -->\nOld guidance\n<!-- END Agent Control Center -->' +
+        after,
+    );
+    applyChanges(planChanges(true));
+    const updated = read('AGENTS.md');
+    expect(updated.startsWith(original)).toBe(true);
+    expect(updated.endsWith(after)).toBe(true);
+    expect(updated).toContain('link_repository');
+    expect(updated).not.toContain('Old guidance');
+    expect(planChanges(true)).toEqual([]);
   });
 
   it('refuses malformed config and collisions before writing anything', () => {
@@ -160,6 +179,9 @@ describe('privacy boundary', () => {
       cwd: 'project',
     });
     expect(JSON.stringify(parsed)).not.toContain('secret');
+    expect(
+      parseHook({ ...event, tool_name: 'mcp__agent_control_center__link_repository' })?.receipt,
+    ).toBe(receipt);
     expect(parseHook(event)?.id).toBe(parsed?.id);
     const tool_response = { content: [{ type: 'text', text: JSON.stringify({ receipt }) }] };
     expect(parseHook({ ...event, tool_response })?.receipt).toBe(receipt);

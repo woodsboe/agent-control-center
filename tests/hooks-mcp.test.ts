@@ -1,5 +1,12 @@
 import { execFileSync, execSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -53,6 +60,7 @@ it('runs the installed CLI, MCP server and hooks in an isolated Codex home witho
       new StdioClientTransport({ ...config.mcp_servers.agent_control_center, cwd: temp }),
     );
     const tools = await client.listTools();
+    expect(client.getInstructions()).toContain('link_repository');
     expect(tools.tools.map((tool) => tool.name).sort()).toEqual(Object.keys(toolSchemas).sort());
     const local = openTracker(data);
     const sample = example();
@@ -79,6 +87,36 @@ it('runs the installed CLI, MCP server and hooks in an isolated Codex home witho
       tool_response: registration,
     });
     const { run_id } = registration.structuredContent as { run_id: string };
+    const checkout = join(temp, 'assigned checkout');
+    execFileSync('git', ['init', '--quiet', checkout]);
+    const linked = await client.callTool({
+      name: 'link_repository',
+      arguments: { run_id, path: checkout, role: 'Backend' },
+    });
+    expect(linked.isError).toBeFalsy();
+    expect(linked.structuredContent).toMatchObject({
+      run_id,
+      task_id: assignment.id,
+      receipt: expect.any(String),
+      repository_id: expect.any(String),
+    });
+    const { repository_id } = linked.structuredContent as { repository_id: string };
+    hook('PostToolUse', {
+      tool_name: 'mcp__agent_control_center__link_repository',
+      tool_use_id: 'call-2',
+      tool_response: linked,
+    });
+    const duplicate = await client.callTool({
+      name: 'link_repository',
+      arguments: { run_id, path: checkout },
+    });
+    expect(duplicate.structuredContent).toMatchObject({ repository_id });
+    const failed = await client.callTool({
+      name: 'link_repository',
+      arguments: { run_id, path: join(temp, 'hidden-value') },
+    });
+    expect(failed.isError).toBe(true);
+    expect(JSON.stringify([failed, linked])).not.toContain(temp);
     const update = await client.callTool({
       name: 'update_stage',
       arguments: { run_id, stage: 'reviewing' },
@@ -108,6 +146,16 @@ it('runs the installed CLI, MCP server and hooks in an isolated Codex home witho
       hook('Stop');
       const snapshot = tracker.snapshot();
       expect(snapshot.assignments).toHaveLength(1);
+      expect(snapshot.assignments[0].git).toEqual({ repositories: 1, worktrees: 0 });
+      expect(tracker.repositories(assignment.id)).toMatchObject([
+        {
+          id: repository_id,
+          path: realpathSync(checkout),
+          role: 'Backend',
+          runId: run_id,
+        },
+      ]);
+      expect(JSON.stringify(snapshot)).not.toContain('assigned checkout');
       expect(snapshot.runs).toMatchObject([
         { id: run_id, taskId: assignment.id, sessionId: 'codex-session', stage: 'reviewing' },
       ]);

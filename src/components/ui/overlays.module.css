@@ -24,6 +24,7 @@
 
 .item {
   display: flex;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: var(--spacing-xs);
   padding: 7px var(--spacing-xs);

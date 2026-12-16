@@ -1,0 +1,419 @@
+'use client';
+import { useEffect, useState } from 'react';
+import { Badge, Button, Select, TextField } from '@/components/ui';
+import { githubRepositoryOwner, hasGitHubConnection } from '@/domain/github';
+import {
+  providers,
+  type DeploymentConfig,
+  type GitHubAccount,
+  type RemoteClient,
+  type RemoteConfig,
+  type RemoteConnections,
+  type RemoteState,
+} from '@/domain/remote';
+import type { Checkout } from '@/domain/repositories';
+import { GitHubAccountPicker, GitHubOwners, githubPreview } from './github-owners';
+import s from './remote.module.css';
+
+const names = { azure: 'Azure DevOps', vercel: 'Vercel' };
+function useConnections(client: RemoteClient) {
+  const [values, setValues] = useState<RemoteConnections>();
+  const [error, setError] = useState('');
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    client
+      .connections(controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setValues(result);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError('Could not read the connection settings.');
+      });
+    return () => controller.abort();
+  }, [client, version]);
+  function refresh() {
+    setError('');
+    setValues(undefined);
+    setVersion(version + 1);
+  }
+  return { values, error, refresh, setValues };
+}
+
+export function Connections({ client }: { client: RemoteClient }) {
+  const { values, error, refresh, setValues } = useConnections(client);
+  const [saving, setSaving] = useState<'name' | 'default'>();
+  async function save(field: 'name' | 'default', result: Promise<RemoteConnections>) {
+    setSaving(field);
+    try {
+      setValues(await result);
+    } finally {
+      setSaving(undefined);
+    }
+  }
+  return (
+    <section className={s.panel + ' ' + s.connections}>
+      <div className={s.heading}>
+        <h2>Connections</h2>
+        <Button size="sm" variant="ghost" isDisabled={!!saving} onPress={refresh}>
+          Refresh
+        </Button>
+      </div>
+      <div className={s.small}>Read-only access. Tokens stay in macOS Keychain.</div>
+      {error && <span role="alert">{error}</span>}
+      {!error && !values && <span role="status">Checking connections…</span>}
+      {values && (
+        <>
+          <GitHubOwners
+            settings={values}
+            saving={saving}
+            rename={(owner, name) => save('name', client.renameGithub(owner, name))}
+            setDefault={(owner) => save('default', client.setGithubDefault(owner))}
+          />
+          {providers
+            .filter((id) => id !== 'github')
+            .map((id) => (
+              <div key={id} className={s.heading}>
+                <div className={s.group}>
+                  <strong>{names[id]}</strong>
+                  <code>pnpm remote setup {id}</code>
+                </div>
+                <Badge dot tone={values[id] ? 'success' : 'neutral'}>
+                  {values[id] ? 'Configured' : 'Not configured'}
+                </Badge>
+              </div>
+            ))}
+          <div className={s.heading}>
+            <div className={s.group}>
+              <strong>Version endpoints</strong>
+              <code>{'pnpm remote allow <https-url>'}</code>
+            </div>
+            <Badge dot tone={values.endpoints.length ? 'success' : 'neutral'}>
+              {values.endpoints.length} allowed
+            </Badge>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+type FormProps = {
+  item: Checkout;
+  client: RemoteClient;
+  state?: RemoteState;
+  pending: boolean;
+  save: (config?: RemoteConfig, githubAccount?: GitHubAccount | null) => Promise<void>;
+  cancel: () => void;
+};
+const options = [
+  { id: 'unconfigured', label: 'Set up later' },
+  { id: 'vercel', label: 'Vercel' },
+  { id: 'custom', label: 'Version endpoint' },
+  { id: 'none', label: 'No deployment required' },
+];
+
+export function RemoteForm({ item, client, state, save, cancel, pending }: FormProps) {
+  const config = state?.config;
+  const previous = config?.deployment;
+  const vercel = previous?.provider === 'vercel' ? previous : undefined;
+  const [url, setUrl] = useState(config?.url ?? state?.suggestion?.url ?? '');
+  const [mode, setMode] = useState(config?.pr ? 'pr' : 'commit');
+  const [pr, setPR] = useState(String(config?.pr ?? state?.git?.pr?.number ?? ''));
+  const [branch, setBranch] = useState((config ? config.branch : item.originalBranch) ?? '');
+  const [sha, setSha] = useState(
+    (config
+      ? config.commit
+      : item.originalBranch === item.branch
+        ? item.commit
+        : item.originalCommit) ?? '',
+  );
+  const [source, setSource] = useState<string>(previous?.provider ?? 'unconfigured');
+  const [project, setProject] = useState(vercel?.projectId ?? '');
+  const [team, setTeam] = useState(vercel?.teamId ?? '');
+  const [domain, setDomain] = useState(vercel?.domain ?? '');
+  const [endpoint, setEndpoint] = useState(
+    previous?.provider === 'custom' ? previous.endpoint : '',
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const busy = submitting || pending;
+  const [remove, setRemove] = useState(false);
+  const [error, setError] = useState('');
+  const connections = useConnections(client);
+  const [accountChange, setAccountChange] = useState<GitHubAccount | null>();
+  const account = accountChange === undefined ? state?.githubAccount : (accountChange ?? undefined);
+  const github = !!githubRepositoryOwner(url.trim());
+  const settings = connections.values;
+  const showPicker = github && !!(account || settings?.github || settings?.githubOwners?.length);
+  const needsAccount =
+    github && (!settings || (!!account && !hasGitHubConnection(settings, account.owner)));
+  const preview = githubPreview(url, settings);
+  const endpoints = connections.values?.endpoints ?? [];
+  const selected = endpoints.includes(endpoint)
+    ? endpoint
+    : endpoint
+      ? ''
+      : endpoints.length === 1
+        ? endpoints[0]
+        : '';
+  const input = { autoComplete: 'off', spellCheck: 'false' as const, isReadOnly: busy };
+
+  async function submit() {
+    if (busy || (!remove && needsAccount)) return;
+    setError('');
+    if (!remove) {
+      if (!/^https:\/\/[^@/?#]+\/[^?#]+$/i.test(url.trim()))
+        return setError('Use the HTTPS repository URL without credentials or query parameters.');
+      if (mode === 'pr' && (!/^[1-9]\d*$/.test(pr.trim()) || !Number.isSafeInteger(Number(pr))))
+        return setError('Enter the pull request number.');
+      if (mode === 'commit' && !/^[0-9a-f]{40}$/i.test(sha.trim()))
+        return setError('Enter the full 40-character commit SHA.');
+      if (source === 'vercel' && (!project.trim() || !domain.trim()))
+        return setError('Enter the project ID and production domain.');
+      if (source === 'custom' && !selected) return setError('Choose an allowed version endpoint.');
+    }
+    const deployment: DeploymentConfig =
+      source === 'vercel'
+        ? {
+            provider: 'vercel',
+            projectId: project.trim(),
+            teamId: team.trim() || undefined,
+            domain: domain.trim().toLowerCase(),
+          }
+        : source === 'custom'
+          ? { provider: 'custom', endpoint: selected }
+          : { provider: source === 'none' ? 'none' : 'unconfigured' };
+    setSubmitting(true);
+    try {
+      await save(
+        remove
+          ? undefined
+          : {
+              url: url.trim(),
+              deployment,
+              ...(mode === 'pr'
+                ? { pr: Number(pr), branch: null, commit: null }
+                : { branch: branch.trim() || null, commit: sha.trim().toLowerCase() }),
+            },
+        !remove && github ? accountChange : undefined,
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to update tracking.');
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <form
+      className={s.panel + ' ' + s.grid}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <h4>Remote tracking</h4>
+      {remove ? (
+        <span>
+          Remove remote tracking and saved checks for this checkout? Local Git tracking will stay
+          linked.
+        </span>
+      ) : (
+        <>
+          <TextField
+            {...input}
+            autoFocus
+            label="Repository URL"
+            description={showPicker ? undefined : preview}
+            value={url}
+            onChange={setUrl}
+            placeholder="https://github.com/owner/repository"
+          />
+          {github &&
+            !settings &&
+            (connections.error ? (
+              <div className={s.inline}>
+                <span role="alert">{connections.error}</span>
+                <Button size="sm" type="button" variant="secondary" onPress={connections.refresh}>
+                  Retry
+                </Button>
+              </div>
+            ) : (
+              <span className={s.small} role="status">
+                Checking connections…
+              </span>
+            ))}
+          {showPicker && settings && (
+            <GitHubAccountPicker
+              mainPath={item.mainPath}
+              settings={settings}
+              account={account}
+              preview={preview}
+              busy={busy}
+              onChange={(next) => {
+                setError('');
+                setAccountChange(next);
+              }}
+            />
+          )}
+          <Select
+            label="Track"
+            hideLabel={false}
+            value={mode}
+            isDisabled={busy}
+            onChange={setMode}
+            options={[
+              { id: 'pr', label: 'Pull request' },
+              { id: 'commit', label: 'Specific commit' },
+            ]}
+          />
+          {mode === 'pr' ? (
+            <TextField
+              {...input}
+              label="Pull request number"
+              value={pr}
+              onChange={setPR}
+              placeholder="284"
+            />
+          ) : (
+            <>
+              <TextField {...input} label="Branch (optional)" value={branch} onChange={setBranch} />
+              <TextField
+                {...input}
+                label="Commit SHA"
+                value={sha}
+                onChange={setSha}
+                description="Tracking stays on this revision when your checkout changes."
+              />
+              {item.commit && item.commit !== sha && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  isDisabled={busy}
+                  onPress={() => {
+                    setSha(item.commit!);
+                    setBranch(item.branch || '');
+                  }}
+                >
+                  Use current checkout
+                </Button>
+              )}
+            </>
+          )}
+          <Select
+            hideLabel={false}
+            label="Production verification"
+            options={options}
+            value={source}
+            onChange={setSource}
+            isDisabled={busy}
+          />
+          {source === 'vercel' && (
+            <>
+              <TextField
+                {...input}
+                label="Project ID"
+                value={project}
+                onChange={setProject}
+                placeholder="prj_…"
+              />
+              <TextField
+                {...input}
+                label="Team ID (optional)"
+                value={team}
+                onChange={setTeam}
+                placeholder="team_…"
+              />
+              <TextField
+                {...input}
+                label="Production domain"
+                value={domain}
+                onChange={setDomain}
+                placeholder="www.example.com"
+              />
+              {connections.values && !connections.values.vercel && (
+                <span className={s.small}>
+                  Connect Vercel with <code>pnpm remote setup vercel</code> on this Mac.
+                </span>
+              )}
+            </>
+          )}
+          {source === 'custom' && (
+            <>
+              <Select
+                hideLabel={false}
+                label="Version endpoint"
+                isDisabled={busy || !endpoints.length}
+                options={endpoints.map((id) => ({ id, label: id }))}
+                value={selected}
+                placeholder="Select an allowed endpoint"
+                onChange={setEndpoint}
+              />
+              <div className={s.small}>
+                Only endpoints allowed on this Mac are available. Run{' '}
+                <code>{'pnpm remote allow <https-url>'}</code> to add one.
+              </div>
+              <Button size="sm" variant="secondary" isDisabled={busy} onPress={connections.refresh}>
+                Refresh endpoints
+              </Button>
+            </>
+          )}
+          {connections.error && <span role="alert">{connections.error}</span>}
+        </>
+      )}
+      {error && <span role="alert">{error}</span>}
+      <div className={s.inline}>
+        {remove && (
+          <Button
+            type="button"
+            autoFocus
+            variant="secondary"
+            size="sm"
+            isDisabled={busy}
+            onPress={() => {
+              setRemove(false);
+              setError('');
+            }}
+          >
+            Cancel
+          </Button>
+        )}
+        <Button
+          type="submit"
+          size="sm"
+          variant={remove ? 'danger' : 'primary'}
+          isDisabled={busy || (!remove && needsAccount)}
+          aria-busy={submitting}
+        >
+          {submitting
+            ? remove
+              ? 'Removing…'
+              : 'Checking…'
+            : remove
+              ? 'Remove tracking'
+              : 'Save and check'}
+        </Button>
+        {!remove && (
+          <>
+            <Button size="sm" type="button" variant="ghost" isDisabled={busy} onPress={cancel}>
+              Cancel
+            </Button>
+            {config && (
+              <Button
+                size="sm"
+                type="button"
+                variant="ghost"
+                isDisabled={busy}
+                onPress={() => {
+                  setRemove(true);
+                  setError('');
+                }}
+              >
+                Remove tracking
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    </form>
+  );
+}

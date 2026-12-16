@@ -45,7 +45,7 @@ it('migrates once, survives restart and records independent runs from parallel p
   tracker = openTracker();
   const db = new Database(join(dir, 'tracker.sqlite3'), { readonly: true });
   try {
-    expect(db.pragma('user_version', { simple: true })).toBe(2);
+    expect(db.pragma('user_version', { simple: true })).toBe(6);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(db.pragma('foreign_key_check')).toEqual([]);
   } finally {

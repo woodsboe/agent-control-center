@@ -1,5 +1,6 @@
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import type { AttentionItem, Execution, JiraIssue, Run, Stage } from '../../src/domain/types';
+import type { RemoteConfig, RemoteState } from '../../src/domain/remote';
 
 export const projects = sqliteTable('projects', {
   name: text().primaryKey(),
@@ -40,6 +41,43 @@ export const runs = sqliteTable('assignment_runs', {
   nextStep: text(),
   checklist: text({ mode: 'json' }).$type<NonNullable<Run['checklist']>>(),
   updatedAt: integer().notNull(),
+});
+
+export const repositoryLinks = sqliteTable('assignment_repositories', {
+  id: text().primaryKey(),
+  taskId: text()
+    .notNull()
+    .references(() => tasks.id),
+  runId: text().references(() => runs.id),
+  role: text(),
+  path: text().notNull(),
+  mainPath: text().notNull(),
+  repository: text().notNull(),
+  originalBranch: text(),
+  originalCommit: text(),
+  branch: text(),
+  commit: text('revision'),
+  changed: integer().notNull(),
+  upstream: text(),
+  ahead: integer(),
+  behind: integer(),
+  linked: integer({ mode: 'boolean' }).notNull(),
+  checkedAt: integer().notNull(),
+});
+
+// A row selects a connection for the project even after all links are removed.
+// A null owner identifies the original token. No row means automatic selection.
+export const githubProjectAccounts = sqliteTable('github_project_accounts', {
+  mainPath: text().primaryKey(),
+  owner: text(),
+});
+
+export const remotes = sqliteTable('assignment_remotes', {
+  id: text()
+    .primaryKey()
+    .references(() => repositoryLinks.id, { onDelete: 'cascade' }),
+  version: text().notNull(),
+  state: text({ mode: 'json' }).$type<RemoteState & { config: RemoteConfig }>().notNull(),
 });
 
 export const events = sqliteTable('activity_events', {

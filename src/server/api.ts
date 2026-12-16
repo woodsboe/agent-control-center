@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getTrackingStatus } from '../../packages/codex-hooks/config';
 import { getRetentionDays, openTracker, type Tracker } from '../../packages/tracker';
 import { jiraStatus, lookupJiraIssue, refreshJira, SyncError } from './jira';
+import { pollRemotes } from './remote-sync';
 import type { Workspace } from '@/domain/workspace';
 
 export function isLocal(request: Request) {
@@ -99,6 +100,8 @@ export function stream(request: Request) {
         if (closed || controller.desiredSize === 0) return;
         try {
           if (ticks % 5 === 0) void refreshJira();
+          // A failed remote check must not interrupt local workspace updates.
+          if (ticks % 15 === 0) void pollRemotes(db).catch(() => {});
           const data = JSON.stringify(workspace(db));
           if (previous !== data) {
             const id = createHash('sha256').update(data).digest('hex').slice(0, 20);

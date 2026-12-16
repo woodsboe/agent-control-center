@@ -1,3 +1,6 @@
+import type { GitInfo } from './git';
+import type { ProductionSummary } from './remote';
+
 export const stages = [
   'registered',
   'investigating',
@@ -28,7 +31,18 @@ export type Assignment = {
   project: string;
   jiraKey?: string;
   jira?: JiraIssue;
+  git?: { repositories: number; worktrees: number };
+  production?: ProductionSummary;
   updatedAt: number;
+};
+export type RepositoryLink = GitInfo & {
+  id: string;
+  taskId: string;
+  runId?: string;
+  role?: string;
+  originalBranch: string | null;
+  originalCommit: string | null;
+  checkedAt: number;
 };
 export type AgentSession = {
   id: string;

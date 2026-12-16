@@ -6,7 +6,9 @@ import { serverName } from '../codex-hooks/config';
 
 const descriptions = {
   register_task:
-    'Register or join one assignment. Retain the returned task_id and your own run_id for subsequent updates.',
+    'Register or join one assignment. Retain the returned task_id and your own run_id for subsequent updates. For Git work, use link_repository for each relevant checkout.',
+  link_repository:
+    'Link a local Git checkout to your assignment using its absolute path and your run_id. Call once per relevant checkout. Optionally identify its role, such as Frontend or Backend.',
   update_stage: 'Set the lifecycle stage for your run, independently of Codex session activity.',
   update_progress:
     'Report a concise milestone, current activity, checklist, or next step for your run.',
@@ -25,7 +27,7 @@ async function start() {
     { name: serverName, version: '1.0.0' },
     {
       instructions:
-        'Register substantive work once and reuse the run_id. Use concise updates, never prompts, credentials, source or terminal output. Tracking is local and advisory. No tool approves Codex permissions or modifies Jira.',
+        'Register substantive work once and reuse the run_id. Use link_repository once for each Git checkout you work in for the assignment. Skip repositories used only for reference. Use concise updates, never prompts, credentials, source or terminal output. Tracking is local and advisory. No tool approves Codex permissions or modifies Jira.',
     },
   );
   for (const name of Object.keys(toolSchemas) as (keyof typeof toolSchemas)[]) {
@@ -37,9 +39,9 @@ async function start() {
         inputSchema: toolSchemas[name],
         annotations: { readOnlyHint, destructiveHint: false, openWorldHint: false },
       },
-      (input: unknown): CallToolResult => {
+      async (input: unknown): Promise<CallToolResult> => {
         try {
-          const result = tracker.callTool(name, input);
+          const result = await tracker.callTool(name, input);
           return {
             content: [{ type: 'text', text: JSON.stringify(result) }],
             structuredContent: { ...result },

@@ -5,6 +5,7 @@ import { useGlobals } from 'storybook/preview-api';
 import { Workspace, Loading, type WorkspaceProps } from '@/components/patterns/workspace';
 import { example, referenceTime } from '@/design/example';
 import { figmaDesign } from '@/design/figma';
+import { exampleDeveloperTools } from '@/design/repositories';
 import { parseJiraReference } from '@/domain/jira-reference';
 import type { Assignment } from '@/domain/types';
 const data = example();
@@ -27,10 +28,13 @@ async function exampleIssue(input: string): Promise<Assignment> {
   };
 }
 function WorkspaceExample(props: WorkspaceProps) {
+  const [tools] = useState(exampleDeveloperTools);
+  const [preference, change] = useState(tools.preference);
   const [added, setAdded] = useState<Assignment[]>([]);
   return (
     <Workspace
       {...props}
+      developerTools={{ ...tools, preference, change }}
       data={{ ...props.data, assignments: [...added, ...props.data.assignments] }}
       addIssue={async (input, signal) => {
         const task = await props.addIssue(input, signal);
@@ -46,6 +50,7 @@ const meta = {
   parameters: { layout: 'fullscreen', design: figmaDesign('Dashboard') },
   args: {
     data,
+    developerTools: exampleDeveloperTools(),
     now: referenceTime,
     connected: true,
     dark: false,

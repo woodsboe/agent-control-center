@@ -33,6 +33,10 @@ import {
 } from '@/domain/view';
 import { ActivityTimeline, AgentRun, AttentionQueue, StatusIndicator, TimeAgo } from './activity';
 import { StartInCodex } from './start-in-codex';
+import { repositoryCount } from '@/domain/repositories';
+import type { DeveloperToolsProps } from './developer-tools';
+import { Repositories } from './repositories';
+import { productionLabel } from './production-status';
 import s from './patterns.module.css';
 
 type FilterProps = { value: Filters; onChange: (f: Filters) => void; agents: AgentSession[] };
@@ -146,6 +150,16 @@ export function AssignmentRow({
             <code>{task.jira?.key ?? task.jiraKey ?? 'Standalone'}</code>
             <span>·</span>
             {task.project}
+            {task.git && (
+              <span>
+                · {repositoryCount(task.git.repositories)}
+                {!!task.git.worktrees &&
+                  ' · ' +
+                    task.git.worktrees +
+                    (task.git.worktrees === 1 ? ' worktree' : ' worktrees')}
+                {task.production && ' · ' + productionLabel(task.production, now)}
+              </span>
+            )}
           </span>
           <strong>{task.title}</strong>
         </Button>
@@ -230,6 +244,7 @@ export type LoadHistory = (taskId: string, signal: AbortSignal) => Promise<Snaps
 
 export function AssignmentDetails({
   data,
+  developerTools,
   task,
   now,
   close,
@@ -237,6 +252,7 @@ export function AssignmentDetails({
   loadHistory,
 }: {
   data: Snapshot;
+  developerTools: DeveloperToolsProps;
   task: Work;
   now: number;
   close: () => void;
@@ -326,6 +342,19 @@ export function AssignmentDetails({
                     </>
                   )}
                 </div>
+              ),
+            },
+            {
+              id: 'git',
+              label: 'Git & deployments',
+              content: (
+                <Repositories
+                  key={task.id}
+                  task={task}
+                  now={now}
+                  client={developerTools.client}
+                  preference={developerTools.preference}
+                />
               ),
             },
             {

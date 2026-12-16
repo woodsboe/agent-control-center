@@ -5,6 +5,7 @@ import { jiraKeyPattern } from '../../src/domain/jira-reference';
 import { stages } from '../../src/domain/types';
 import type { Db } from './database';
 import { assignments, history, snapshot } from './read';
+import { linkRepositoryInput } from './repositories';
 import { attention, deliverables, events, jira, projects, runs, tasks } from './schema';
 
 const id = z.uuid();
@@ -24,6 +25,7 @@ export const toolSchemas = {
     jira_key: z.string().trim().toUpperCase().max(64).regex(jiraKeyPattern).optional(),
     task_id: id.optional(),
   }),
+  link_repository: linkRepositoryInput,
   update_stage: z.strictObject({
     run_id: id,
     stage: z.enum(stages).exclude(['awaiting_approval', 'completed']),
@@ -62,7 +64,7 @@ export const toolSchemas = {
 };
 
 export type ToolName = keyof typeof toolSchemas;
-export type WriteTool = Exclude<ToolName, 'list_tasks' | 'get_task'>;
+export type WriteTool = Exclude<ToolName, 'list_tasks' | 'get_task' | 'link_repository'>;
 export type WriteResult = { task_id: string; run_id: string; receipt: string; blocker_id?: string };
 
 function findJiraTask(db: Db, key: string) {

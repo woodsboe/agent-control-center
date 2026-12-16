@@ -142,3 +142,416 @@ test('walk from an empty dashboard to parallel live assignments and back to the 
     tracker.close();
   }
 });
+
+test('link local Git work, keep terminal preferences and recover a removed checkout', async ({
+  page,
+}, testInfo) => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, realpathSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const root = process.env.ACC_TEST_DIR!;
+  const tracker = openTracker(root);
+  const title = 'Track local checkouts';
+  const main = realpathSync(mkdtempSync(join(root, 'Git demo #')));
+  const worktree = main + ' feature';
+  function git(...args: string[]) {
+    execFileSync('git', [
+      '-c',
+      'core.hooksPath=/dev/null',
+      '-c',
+      'commit.gpgSign=false',
+      '-C',
+      main,
+      ...args,
+    ]);
+  }
+  git('init', '-q', '-b', 'main');
+  git(
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.com',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'Initial',
+  );
+  git('worktree', 'add', '-q', '-b', 'feature/demo', worktree);
+  const { task_id } = tracker.callTool('register_task', { title, project: 'Test' });
+  const launches: Record<string, string>[] = [];
+  // Exercise the real Next server for local Git, isolate OS launches and installed apps.
+  await page.route('**/api/repositories', async (route) => {
+    const body = route.request().postDataJSON();
+    if (['open', 'test'].includes(body.action)) {
+      launches.push(body);
+      return route.fulfill({ json: { ok: true } });
+    }
+    const response = await route.fetch();
+    const json = await response.json();
+    await route.fulfill({ response, json: { ...json, terminals: ['warp', 'iterm', 'terminal'] } });
+  });
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  try {
+    await page.goto('/');
+    const row = page.getByRole('button', { name: /Standalone.*Track local checkouts/ });
+    const drawer = page.getByRole('dialog', { name: 'Assignment details' });
+    const tab = drawer.getByRole('tab', { name: 'Git & deployments', exact: true });
+    const link = drawer.getByRole('button', { name: 'Link repository' });
+    const folder = drawer.getByRole('textbox', { name: 'Local folder' });
+    await row.click();
+    await tab.click();
+    await link.click();
+    await folder.fill(main + '/missing');
+    await folder.press('Enter');
+    await expect(drawer.getByRole('alert')).toHaveText(
+      'Choose a folder inside a local Git repository.',
+    );
+    await folder.fill(worktree);
+    await drawer.getByRole('textbox', { name: 'Role (optional)' }).fill('Frontend');
+    await link.click();
+    await expect(drawer.getByText('Linked worktree')).toBeVisible();
+    await expect(drawer.getByText(worktree, { exact: true })).toBeVisible();
+    await expect(drawer.getByText('Clean')).toBeVisible();
+    await link.click();
+    await folder.fill(main);
+    await folder.press('Enter');
+    await expect(drawer.getByText('Main checkout')).toBeVisible();
+    await expect(drawer.getByRole('region')).toHaveCount(1);
+    await expect(drawer.getByText('1 repository')).toBeVisible();
+    await drawer.getByRole('button', { name: 'Open in Warp' }).first().click();
+    await expect.poll(() => launches.length).toBe(1);
+    expect(launches[0]).toMatchObject({
+      action: 'open',
+      taskId: task_id,
+      target: 'warp',
+      mode: 'tab',
+    });
+    expect(tracker.repository(launches[0].id)?.path).toBe(worktree);
+    await expect(drawer.getByText('Sent the folder to Warp.')).toBeVisible();
+    await expect(drawer.getByRole('button', { name: 'Open in Warp' }).first()).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath('git.png') });
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await expect(row).toContainText('1 repository · 1 worktree');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page
+      .getByRole('button', { name: /Open in/ })
+      .filter({ hasText: 'New tab' })
+      .click();
+    await page.getByRole('option', { name: 'New window' }).click();
+    await page.getByRole('button', { name: 'Test terminal' }).click();
+    await expect.poll(() => launches.length).toBe(2);
+    expect(launches[1]).toEqual({ action: 'test', target: 'warp', mode: 'window' });
+    await expect(page.getByText('Sent the home folder to Warp.')).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('settings.png') });
+    await page.reload();
+    await row.click();
+    await tab.click();
+    await drawer.getByRole('button', { name: 'Open in Warp' }).first().click();
+    await expect.poll(() => launches.length).toBe(3);
+    expect(launches[2]).toMatchObject({ target: 'warp', mode: 'window' });
+    writeFileSync(join(main, 'example.txt'), 'example');
+    git('switch', '-q', '-c', 'next');
+    git('worktree', 'remove', worktree);
+    await drawer.getByRole('button', { name: 'Refresh' }).click();
+    await expect(drawer.getByText('1 changed file')).toBeVisible();
+    await expect(drawer.getByText(/When linked · main/)).toBeVisible();
+    await expect(drawer.getByRole('alert')).toContainText('Folder missing.');
+    await expect(drawer.getByText(/Last checked/)).toBeVisible();
+    await expect(drawer.getByText('Sent the folder to Warp.')).toHaveCount(0);
+    await expect(drawer.getByRole('button', { name: 'Open in Warp' })).toHaveCount(1);
+    await page.setViewportSize({ width: 360, height: 800 });
+    await expect(drawer.getByText(worktree, { exact: true })).toBeVisible();
+    expect(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath('git-mobile.png') });
+    await drawer.getByRole('button', { name: 'More…' }).first().click();
+    await page.getByRole('menuitem', { name: 'Unlink checkout' }).click();
+    await drawer.getByRole('button', { name: 'Unlink checkout' }).click();
+    await expect(drawer.getByText('Linked worktree')).toHaveCount(0);
+    expect(tracker.repositories(task_id).map((r) => r.path)).toEqual([main]);
+    expect(errors).toEqual([]);
+  } finally {
+    tracker.close();
+  }
+});
+
+test('verify a checkout in production and hide live evidence after a failed check', async ({
+  page,
+}, testInfo) => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, realpathSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { inspectCheckout } = await import('../../packages/local/git');
+  const root = process.env.ACC_TEST_DIR!;
+  const tracker = openTracker(root);
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  try {
+    const repo = realpathSync(mkdtempSync(join(root, 'storefront-')));
+    const git = (...args: string[]) =>
+      execFileSync('git', [
+        '-C',
+        repo,
+        '-c',
+        'core.hooksPath=/dev/null',
+        '-c',
+        'commit.gpgSign=false',
+        ...args,
+      ]);
+    git('init', '-q', '-b', 'feature/checkout');
+    git(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'Fix checkout',
+    );
+    git('remote', 'add', 'origin', 'git@github.com:acme/storefront.git');
+    const { task_id } = tracker.callTool('register_task', {
+      title: 'Verify storefront checkout',
+      project: 'Commerce',
+    });
+    const checkout = await inspectCheckout(repo);
+    const { id } = tracker.linkRepository(task_id, checkout, 'Frontend')!;
+    const url = 'https://github.com/acme/storefront';
+    const domain = 'shop.example.com';
+    const deployment = { provider: 'vercel', projectId: 'prj_storefront', domain };
+    const sent: unknown[] = [];
+    const githubOwners = ['acme', 'jules'];
+    let state: import('../../src/domain/remote').RemoteState | undefined;
+    // Keep local Git inspection and the first remote suggestion on the real server.
+    // Isolate credentials and all external checks at the browser API boundary.
+    await page.route('**/api/remote', async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.action === 'connections')
+        return route.fulfill({
+          json: {
+            connections: { github: false, githubOwners, azure: false, vercel: true, endpoints: [] },
+          },
+        });
+      if (body.action === 'configure') {
+        sent.push(body);
+        const checkedAt = Date.now();
+        const merge = '1bc789a'.padEnd(40, 'f');
+        state = {
+          config: body.config,
+          githubAccount:
+            body.githubAccount === undefined
+              ? state?.githubAccount
+              : (body.githubAccount ?? undefined),
+          checkedAt,
+          git: {
+            pr: {
+              number: 284,
+              url: url + '/pull/284',
+              state: 'merged',
+              review: 'approved',
+              head: checkout.commit!,
+              mergeCommit: merge,
+            },
+            ci: { state: 'passed', url: url + '/actions/runs/38' },
+          },
+          deployment: {
+            status: 'live',
+            targetSha: merge,
+            releaseSha: merge,
+            checkedAt,
+            deployedAt: checkedAt - 90_000,
+            productionUrl: 'https://' + domain,
+            deploymentUrl: 'https://vercel.com/acme/storefront/38',
+            detail: 'The production domain serves the tracked commit.',
+          },
+        };
+      }
+      if (body.action === 'refresh' && state) {
+        state = { ...state, error: 'Could not verify the current release.', stale: true };
+      }
+      if (body.action === 'remove') {
+        sent.push(body);
+        state = undefined;
+      }
+      if (!state) return route.continue();
+      const summary = state.error
+        ? { status: 'unknown', live: 0, total: 1 }
+        : { status: 'live', live: 1, total: 1, checkedAt: state.checkedAt };
+      return route.fulfill({ json: { remotes: { [id]: state }, summary } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: /Standalone.*Verify storefront checkout/ }).click();
+    const drawer = page.getByRole('dialog', { name: 'Assignment details' });
+    await drawer.getByRole('tab', { name: 'Git & deployments' }).click();
+    await expect(drawer.getByText('github.com/acme/storefront', { exact: true })).toBeVisible();
+    const track = drawer.getByRole('button', { name: 'Track remote' });
+    await track.click();
+    const repositoryURL = drawer.getByRole('textbox', { name: 'Repository URL' });
+    await expect(repositoryURL).toHaveValue(url);
+    await expect(drawer.getByText('Next check · @acme token')).toBeVisible();
+    await repositoryURL.fill('https://github.com/Jules/storefront');
+    await expect(drawer.getByText('Next check · @jules token')).toBeVisible();
+    await repositoryURL.fill('https://github.com/other/storefront');
+    await expect(drawer.getByText('Next check · Public access')).toBeVisible();
+    const account = page.getByRole('button', { name: /GitHub account/ });
+    await repositoryURL.fill('https://dev.azure.com/org/project/_git/repo');
+    await expect(account).toHaveCount(0);
+    await repositoryURL.fill(url);
+    await expect(account).toHaveText('Automatic');
+    await expect(
+      drawer.getByText('Applies to ' + checkout.mainPath + ' and its worktrees.'),
+    ).toBeVisible();
+    await account.click();
+    await page.getByRole('option', { name: '@jules' }).click();
+    await expect(account).toHaveText('@jules');
+    await expect(drawer.getByText('Next check · @acme token')).toHaveCount(0);
+    await drawer
+      .locator('form')
+      .filter({ has: account })
+      .screenshot({ path: testInfo.outputPath('github-project-account.png') });
+    await expect(drawer.getByRole('textbox', { name: 'Commit SHA' })).toHaveValue(checkout.commit!);
+    await drawer.getByRole('button', { name: /Production verification/ }).click();
+    await page.getByRole('option', { name: 'Vercel' }).click();
+    await drawer.getByRole('textbox', { name: 'Project ID' }).fill(deployment.projectId);
+    await drawer.getByRole('textbox', { name: 'Production domain' }).fill(domain);
+    const save = drawer.getByRole('button', { name: 'Save and check' });
+    await save.click();
+    await expect(drawer.getByText('1 of 1 service live')).toBeVisible();
+    expect(sent[0]).toEqual({
+      action: 'configure',
+      id,
+      taskId: task_id,
+      githubAccount: { owner: 'jules' },
+      config: { url, commit: checkout.commit, branch: checkout.branch, deployment },
+    });
+    await expect(drawer.getByRole('link', { name: 'PR #284 · Merged' })).toHaveAttribute(
+      'href',
+      url + '/pull/284',
+    );
+    await expect(drawer.getByText('Approved', { exact: true })).toBeVisible();
+    await expect(drawer.getByRole('link', { name: 'Latest workflow · passed' })).toHaveAttribute(
+      'href',
+      url + '/actions/runs/38',
+    );
+    const production = drawer.getByRole('link', { name: 'Production site' });
+    await expect(production).toHaveAttribute('href', 'https://' + domain);
+    await drawer.getByRole('heading', { name: 'Production' }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath('production.png') });
+
+    const edit = drawer.getByRole('button', { name: 'Edit', exact: true });
+    await edit.click();
+    await expect(account).toHaveText('@jules');
+    await account.click();
+    await page.getByRole('option', { name: 'Automatic' }).click();
+    await expect(drawer.getByText('Next check · @acme token')).toBeVisible();
+    await drawer.getByRole('button', { name: /Specific commit/ }).click();
+    await page.getByRole('option', { name: 'Pull request', exact: true }).click();
+    await expect(drawer.getByRole('textbox', { name: 'Pull request number' })).toHaveValue('284');
+    await save.click();
+    await expect(production).toBeVisible();
+    expect(sent[1]).toEqual({
+      action: 'configure',
+      id,
+      taskId: task_id,
+      githubAccount: null,
+      config: { url, pr: 284, commit: null, branch: null, deployment },
+    });
+    await page.setViewportSize({ width: 360, height: 800 });
+    expect(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await drawer.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(drawer.getByRole('alert')).toContainText('Could not verify the current release.');
+    await expect(drawer.getByText('Live', { exact: true })).toHaveCount(0);
+    await expect(production).toHaveCount(0);
+    await edit.click();
+    await expect(account).toHaveText('Automatic');
+    await expect(drawer.getByText('Next check · @acme token')).toBeVisible();
+    expect(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await drawer
+      .locator('form')
+      .filter({ has: account })
+      .screenshot({ path: testInfo.outputPath('github-project-auto-mobile.png') });
+    const remove = drawer.getByRole('button', { name: 'Remove tracking' });
+    await remove.click();
+    await expect(drawer.getByText(/Local Git tracking will stay linked/)).toBeVisible();
+    await remove.click();
+    await expect(track).toBeVisible();
+    expect(sent[2]).toEqual({ action: 'remove', id, taskId: task_id });
+    expect(tracker.repository(id)?.path).toBe(repo);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Manage @acme' })).toBeVisible();
+    await expect(page.getByText('pnpm remote setup vercel')).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    tracker.close();
+  }
+});
+
+test('manage GitHub owners without entering a token in the browser', async ({ page }, testInfo) => {
+  // Apply local configuration changes between refreshes as the CLI would.
+  // Never touch the user's clipboard or Keychain.
+  let githubOwners = ['example', 'jules'];
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (command: string) => {
+          document.body.dataset.copied = command;
+        },
+      },
+    });
+  });
+  await page.route('**/api/remote', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ action: 'connections' });
+    return route.fulfill({
+      json: {
+        connections: { github: true, githubOwners, azure: true, vercel: true, endpoints: [] },
+      },
+    });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const panel = page
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: 'Connections' }) })
+    .last();
+  await panel.getByRole('button', { name: 'Add owner' }).click();
+  const input = panel.getByRole('textbox', { name: 'GitHub username or organization' });
+  await input.fill('@EXAMPLE');
+  await expect(panel.getByRole('alert')).toContainText('already configured');
+  await input.fill('studio-north');
+  const link = panel.getByRole('link', { name: 'Create a fine-grained token' });
+  await expect(link).toHaveAttribute('href', /target_name=studio-north/);
+  const copy = panel.getByRole('button', { name: 'Copy setup command for @studio-north' });
+  await copy.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('github-setup.png') });
+  await copy.click();
+  await expect(page.locator('body')).toHaveAttribute(
+    'data-copied',
+    'pnpm remote setup github studio-north',
+  );
+  githubOwners.push('studio-north');
+  const refresh = panel.getByRole('button', { name: 'Refresh', exact: true });
+  await refresh.click();
+  await panel.getByRole('button', { name: 'Manage @studio-north' }).click();
+  await expect(panel.getByText('pnpm remote remove github studio-north')).toBeVisible();
+  await expect(panel.getByText('Default token', { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await panel.getByRole('button', { name: 'Copy remove command for @studio-north' }).click();
+  await expect(page.locator('body')).toHaveAttribute(
+    'data-copied',
+    'pnpm remote remove github studio-north',
+  );
+  await expect(panel).toBeVisible();
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await panel.screenshot({ path: testInfo.outputPath('github-mobile.png') });
+  githubOwners = githubOwners.filter((name) => name !== 'studio-north');
+  await refresh.click();
+  await expect(panel.getByRole('button', { name: 'Manage @example' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Manage @studio-north' })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Manage Default token' })).toBeVisible();
+});

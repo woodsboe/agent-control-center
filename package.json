@@ -19,6 +19,7 @@
     "typecheck": "tsc --noEmit",
     "tracker": "node --import tsx packages/codex-hooks/cli.ts",
     "jira": "node --import tsx scripts/jira.ts",
+    "remote": "node --import tsx scripts/remote.ts",
     "check": "pnpm typecheck && pnpm test && pnpm test:stories && pnpm build-storybook && pnpm build && pnpm test:e2e"
   },
   "dependencies": {
