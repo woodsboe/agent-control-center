@@ -116,6 +116,7 @@ export const AddJiraIssue: Story = {
     await userEvent.paste('https://example.atlassian.net/browse/MON-123?source=copy');
     await userEvent.click(page.getByRole('button', { name: 'Add issue' }));
     const details = await page.findByRole('dialog', { name: 'Assignment details' });
+    await waitFor(() => expect(details).toHaveFocus());
     await expect(within(details).getByRole('link', { name: 'Jira · Open' })).toHaveAttribute(
       'href',
       'https://example.atlassian.net/browse/MON-123',
@@ -129,8 +130,11 @@ export const AddJiraIssue: Story = {
     await userEvent.click(add);
     await userEvent.type(await page.findByRole('textbox'), 'mon-123');
     await userEvent.click(page.getByRole('button', { name: 'Open assignment' }));
-    await expect(await page.findByRole('dialog', { name: 'Assignment details' })).toBeVisible();
+    const reopened = await page.findByRole('dialog', { name: 'Assignment details' });
+    await expect(reopened).toBeVisible();
+    await waitFor(() => expect(reopened).toHaveFocus());
     await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(add).toHaveFocus());
     await expect(
       canvas.getAllByRole('button', { name: /MON-123.*Update the product catalogue/ }),
     ).toHaveLength(1);

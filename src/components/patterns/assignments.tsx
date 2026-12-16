@@ -15,6 +15,7 @@ import {
   SearchField,
   Select,
   Dialog,
+  type DialogProps,
   EmptyState,
   Popover,
   Menu,
@@ -232,12 +233,14 @@ export function AssignmentDetails({
   task,
   now,
   close,
+  restoreFocus,
   loadHistory,
 }: {
   data: Snapshot;
   task: Work;
   now: number;
   close: () => void;
+  restoreFocus?: DialogProps['restoreFocus'];
   loadHistory?: LoadHistory;
 }) {
   const issue = task.jira,
@@ -266,6 +269,7 @@ export function AssignmentDetails({
       size="drawer"
       isOpen
       title="Assignment details"
+      restoreFocus={restoreFocus}
       onOpenChange={(v) => {
         if (!v) close();
       }}

@@ -11,6 +11,7 @@ import {
   MenuTrigger,
   Modal,
   ModalOverlay,
+  type ModalOverlayProps,
   Popover as AriaPopover,
 } from 'react-aria-components';
 import { IconButton } from './actions';
@@ -20,6 +21,7 @@ export interface DialogProps {
   title: string;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
+  restoreFocus?: ModalOverlayProps['restoreFocus'];
   size?: 'sm' | 'md' | 'lg' | 'drawer';
   className?: string;
   children: ReactNode;
@@ -31,6 +33,7 @@ export function Dialog({
   size = 'md',
   isOpen,
   onOpenChange,
+  restoreFocus,
   children,
   className = '',
 }: DialogProps) {
@@ -39,6 +42,7 @@ export function Dialog({
       className={styles.overlay}
       isOpen={isOpen}
       onOpenChange={onOpenChange}
+      restoreFocus={restoreFocus}
       isDismissable
     >
       <Modal data-size={size} className={styles.modal}>

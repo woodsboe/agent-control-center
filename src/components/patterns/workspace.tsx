@@ -1,5 +1,5 @@
 'use client';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
   Bot,
@@ -373,7 +373,8 @@ export function Workspace({
     [mobile, setMobile] = useState(false),
     [adding, setAdding] = useState(false),
     [listVersion, resetFilters] = useState(0),
-    [id, open] = useState('');
+    [details, setDetails] = useState<{ id: string; fromJira?: boolean }>();
+  const addButton = useRef<HTMLButtonElement>(null);
   const tasks = collect(data);
   const projects = Array.from(
     new Set([...tasks.map((t) => t.project), ...data.sessions.map((a) => a.project)]),
@@ -390,7 +391,10 @@ export function Workspace({
     selected === all || (e.taskId ? ids.has(e.taskId) : sessions.some((a) => a.id === e.sessionId));
   const attention = data.attention.filter(matches),
     events = data.events.filter(matches);
-  const current = tasks.find((t) => t.id === id);
+  const current = tasks.find((t) => t.id === details?.id);
+  function open(id: string) {
+    setDetails({ id });
+  }
   function goto(next: View) {
     setView(next);
     setMobile(false);
@@ -474,7 +478,7 @@ export function Workspace({
                   onChange={choose}
                 />
                 {(overview || view === 'Assignments') && (
-                  <Button onPress={() => setAdding(true)}>
+                  <Button ref={addButton} onPress={() => setAdding(true)}>
                     <Plus aria-hidden size={16} /> Add Jira issue
                   </Button>
                 )}
@@ -545,8 +549,8 @@ export function Workspace({
             if (selected !== all && selected !== (task.jira?.project ?? task.project)) choose(all);
             if (overview && tasks.find((t) => t.id === task.id)?.complete) goto('Assignments');
             resetFilters((version) => version + 1);
-            // Release the dialog's focus scope before mounting the assignment drawer.
-            requestAnimationFrame(() => open(task.id));
+            // The import dialog's trigger is also the return target for the drawer.
+            setDetails({ id: task.id, fromJira: true });
           }}
         />
       )}
@@ -557,7 +561,8 @@ export function Workspace({
           task={current}
           now={now}
           loadHistory={loadHistory}
-          close={() => open('')}
+          restoreFocus={details?.fromJira ? addButton : undefined}
+          close={() => setDetails(undefined)}
         />
       )}
     </div>

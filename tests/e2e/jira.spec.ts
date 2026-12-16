@@ -49,6 +49,7 @@ test('add a Jira issue with Enter, reopen it by key and keep one local assignmen
   await expect(page.getByRole('alert').filter({ hasText: 'Use a link from' })).toBeVisible();
   await input.fill(issue.url + '?source=copy#note');
   await input.press('Enter');
+  await expect(details).toBeFocused();
   await expect(details.getByText('No agent runs yet')).toBeVisible();
   await expect(details.getByRole('link', { name: /Jira ·/ })).toHaveAttribute('href', issue.url);
   // Inspect the draft without launching the desktop app or sending a turn.
@@ -87,13 +88,19 @@ test('add a Jira issue with Enter, reopen it by key and keep one local assignmen
   await input.fill('  mon-142  ');
   await expect(page.getByRole('button', { name: 'Open assignment' })).toBeVisible();
   await input.press('Enter');
+  await expect(details).toBeFocused();
   await expect(details.getByText('No agent runs yet')).toBeVisible();
   await expect(start).toHaveAttribute('href', href);
   await details.getByRole('button', { name: 'Copy prompt' }).click();
   await expect(details.getByLabel('Codex prompt')).toHaveText(prompt!, { useInnerText: true });
   expect(await details.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.keyboard.press('Escape');
+  await expect(add).toBeFocused();
   await expect(row).toHaveCount(1);
+  await row.click();
+  await expect(details).toBeVisible();
+  await details.getByRole('button', { name: 'Close dialog' }).click();
+  await expect(row).toBeFocused();
   expect(requests).toEqual([issue.url]);
   expect(errors).toEqual([]);
 });
