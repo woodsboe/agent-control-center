@@ -38,13 +38,17 @@ Setup discovers the Cloud ID and asks for your Atlassian email. Paste the full t
 
 For manual setup, run `pnpm jira setup` without a URL. Enter the HTTPS atlassian.net site, your email and the [Cloud ID](https://support.atlassian.com/jira/kb/retrieve-my-atlassian-sites-cloud-id/). Use `pnpm jira check` with an issue key to verify access.
 
-The dashboard requests only linked issue keys from the configured Cloud site. Open Settings to refresh manually. While connected, new keys are picked up within five seconds and previously seen keys are rechecked every five minutes. Failed updates retain cached details. To rotate the token, repeat setup. To disconnect, stop the server, remove the local jira.json and remove the matching agent-control-center.jira item from Keychain Access. Remove the local database separately if cached records must also be erased.
+In **Overview** or **Assignments**, choose **Add Jira issue**. Paste an issue key such as `APP-123` or an issue URL from the connected site and press Enter. The dashboard reads the issue before saving a local assignment. Pasting an existing issue opens its assignment. Adding an issue leaves Jira unchanged and starts no agent. When Codex registers work under the same key, its run joins the assignment.
+
+Open Settings to refresh manually. While connected, the dashboard picks up new linked keys within five seconds and rechecks previously seen keys every five minutes. Failed updates retain cached details. To rotate the token, repeat setup. To disconnect, stop the server, remove the local jira.json and remove the matching agent-control-center.jira item from Keychain Access. Remove the local database separately if cached records must also be erased.
 
 ## Data and APIs
 
 The local data directory defaults to `~/Library/Application Support/Agent Control Center`. SQLite stores summaries, issue metadata and links in plain text. Protect it like your local work files. Use `ACC_DATA_DIR` consistently for the installer, hook handlers and web server. The default 90-day history retention applies on database open. `ACC_RETENTION_DAYS` sets an alternative when inherited by those processes. Assignments, session summaries, open requests and deliverables persist.
 
-The browser uses `GET /api/events` for current snapshots and changes. Reconnection supplies the latest full state. Use `/api/snapshot`, `/api/assignments`, `/api/sessions`, `/api/attention` and `/api/history` for JSON reads. History includes the 200 latest events. Use `/api/history?taskId=<UUID>` or MCP `get_task` to see the last 200 events for one assignment, even after they leave the global feed. The only HTTP action, `POST /api/jira/refresh`, refreshes the local cache. Jira receives GET requests only. Use the local MCP tools to report progress. The server requires a local Host and same-origin browser requests.
+The browser uses `GET /api/events` for current snapshots and changes. Reconnection supplies the latest full state. Use `/api/snapshot`, `/api/assignments`, `/api/sessions`, `/api/attention` and `/api/history` for JSON reads. History includes the 200 latest events. Use `/api/history?taskId=<UUID>` or MCP `get_task` to see the last 200 events for one assignment, even after they leave the global feed.
+
+`POST /api/jira/issues` accepts JSON such as `{"issue":"APP-123"}` and returns the local assignment. A new assignment returns HTTP 201 and an existing assignment returns HTTP 200. `POST /api/jira/refresh` refreshes the local cache. Jira receives GET requests only. Use the local MCP tools to report progress. The server requires a local Host and same-origin browser requests.
 
 For consistent backups, use SQLite's online backup while the tracker is active. Set the destination to a private directory outside the repository.
 

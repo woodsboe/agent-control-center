@@ -5,6 +5,7 @@
 .runHead,
 .between,
 .who,
+.noAgent,
 .waiting,
 .review,
 .handoff,
@@ -92,6 +93,12 @@
   font-family: var(--font-sans);
   margin-bottom: 3px;
 }
+.identity {
+  grid-column: 2;
+}
+.noAgent {
+  grid-column: 3 / span 2;
+}
 .identity code {
   font: var(--type-code);
 }
@@ -117,6 +124,7 @@
   overflow-wrap: anywhere;
 }
 .who,
+.noAgent,
 .action,
 .run p,
 .jira,
@@ -244,7 +252,8 @@
   .table > .gridRow {
     display: none;
   }
-  .stage {
+  .stage,
+  .noAgent {
     grid-row: 2;
     grid-column: 2 / -1;
     flex-direction: row;

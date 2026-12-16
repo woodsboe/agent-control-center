@@ -51,20 +51,22 @@ export const initialFilter = {
 };
 export type Filters = typeof initialFilter;
 export function filterWork(items: Work[], f: Filters) {
+  const requiresRun = f.stage !== 'all' || f.agent !== 'all' || f.state !== 'all';
   return items
     .filter(
       (t) =>
         (f.source === 'all' || (f.source === 'jira') === !!t.jiraKey) &&
-        [t.title, t.jiraKey, t.project, ...t.contributions.map((r) => r.agent?.name)]
+        [t.title, t.jiraKey, t.project, ...t.contributions.map((r) => r.agent?.name), t.jira?.key]
           .join(' ')
           .toLowerCase()
           .includes(f.query.trim().toLowerCase()) &&
-        t.contributions.some(
-          (r) =>
-            (f.stage === 'all' || r.stage === f.stage) &&
-            (f.agent === 'all' || r.sessionId === f.agent) &&
-            (f.state === 'all' || (r.agent?.state ?? 'unknown') === f.state),
-        ),
+        (!requiresRun ||
+          t.contributions.some(
+            (r) =>
+              (f.stage === 'all' || r.stage === f.stage) &&
+              (f.agent === 'all' || r.sessionId === f.agent) &&
+              (f.state === 'all' || (r.agent?.state ?? 'unknown') === f.state),
+          )),
     )
     .sort((a, b) =>
       f.sort === 'title'

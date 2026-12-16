@@ -3,6 +3,30 @@ import { collect, initialFilter, filterWork } from '../src/domain/view';
 import { example } from '../src/design/example';
 
 describe('assignment groups', () => {
+  it('shows imported issues until a filter requires an agent run', () => {
+    const data = example();
+    const issue = data.assignments[0];
+    issue.jira!.key = 'MOVED-1';
+    data.runs = data.runs.filter((run) => run.taskId !== issue.id);
+    const items = collect(data);
+    const imported = items[0];
+    expect(imported).toMatchObject({ complete: false, contributions: [] });
+    expect(filterWork(items, initialFilter)).toContain(imported);
+    const jira = { ...initialFilter, source: 'jira' };
+    for (const query of ['mon-142', 'moved-1', 'Montana', 'variation picker']) {
+      expect(filterWork(items, { ...jira, query })).toContain(imported);
+    }
+    for (const filter of [
+      { query: 'Verdo' },
+      { source: 'standalone' },
+      { agent: 'example-0' },
+      { stage: 'registered' },
+      { state: 'unknown' },
+    ]) {
+      expect(filterWork(items, { ...initialFilter, ...filter })).not.toContain(imported);
+    }
+  });
+
   it('matches combined filters to a single agent contribution', () => {
     const data = example();
     data.runs.at(-1)!.stage = 'validating';

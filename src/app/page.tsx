@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { I18nProvider } from 'react-aria-components';
 import { Workspace, Loading } from '@/components/patterns/workspace';
+import type { AddJiraIssue } from '@/components/patterns/add-jira-issue';
 import type { Workspace as Model } from '@/domain/workspace';
 
 async function loadHistory(taskId: string, signal: AbortSignal): Promise<Model['events']> {
@@ -42,11 +43,34 @@ export default function Page() {
     const result = await fetch('/api/jira/refresh', { method: 'POST' });
     if (!result.ok || (await result.json()).error) throw new Error('Refresh failed');
   }
+  const addIssue: AddJiraIssue = async (issue, signal) => {
+    const response = await fetch('/api/jira/issues', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ issue }),
+      signal,
+    }).catch(() => {
+      throw new Error('Cannot reach the local dashboard. Check the connection and try again.');
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.assignment)
+      throw new Error(result?.error || 'Could not add the issue. Try again.');
+    const { assignment } = result;
+    // Show the assignment immediately, even while the event stream is reconnecting.
+    setData(
+      (current) =>
+        current && {
+          ...current,
+          assignments: [assignment, ...current.assignments.filter((a) => a.id !== assignment.id)],
+        },
+    );
+    return assignment;
+  };
   return (
     <I18nProvider locale="en-US">
       {data ? (
         <Workspace
-          {...{ data, now, dark, toggleTheme, refresh, loadHistory }}
+          {...{ data, now, dark, toggleTheme, refresh, addIssue, loadHistory }}
           connected={!failed}
         />
       ) : (

@@ -282,22 +282,112 @@ it('rejects invalid input without recording partial writes', () => {
   expect(tracker.snapshot()).toEqual(before);
 });
 
+const site = 'https://one.atlassian.net';
+const issue = {
+  key: 'APP-1',
+  summary: 'Jira title',
+  status: 'Open',
+  priority: 'High',
+  project: 'Application',
+  url: site + '/browse/APP-1',
+  updatedAt: Date.now(),
+};
+
+it('imports an issue once without creating a run and lets the first agent join it', () => {
+  const { assignment, created } = tracker.importJiraIssue(site, issue);
+  expect(created).toBe(true);
+  expect(assignment).toMatchObject({
+    title: 'APP-1',
+    project: 'APP',
+    jiraKey: 'APP-1',
+    jira: issue,
+  });
+  tracker.close();
+  tracker = openTracker();
+  expect(tracker.pendingJiraKeys()).toEqual(['APP-1']);
+  const refreshed = { ...issue, summary: 'Updated title' };
+  const updated = { ...assignment, jira: refreshed };
+  expect(tracker.importJiraIssue(site, refreshed)).toEqual({ assignment: updated, created: false });
+  expect(tracker.snapshot()).toMatchObject({
+    assignments: [updated],
+    sessions: [],
+    runs: [],
+    events: [
+      {
+        taskId: assignment.id,
+        message: 'Added Jira issue',
+        runId: undefined,
+        sessionId: undefined,
+      },
+    ],
+  });
+  const run = tracker.callTool('register_task', { title: 'Start work', jira_key: 'app-1' });
+  expect(run.task_id).toBe(assignment.id);
+  expect(tracker.snapshot().runs).toMatchObject([{ id: run.run_id }]);
+  expect(tracker.history(assignment.id).map((e) => e.message)).toEqual([
+    'Joined assignment',
+    'Added Jira issue',
+  ]);
+});
+
+it('reuses an existing Jira assignment and preserves its history and runs after an issue move', () => {
+  const run = tracker.callTool('register_task', { title: 'Local title', jira_key: 'OLD-1' });
+  tracker.setJiraSite(site);
+  tracker.saveJira('OLD-1', issue);
+  const before = tracker.snapshot();
+  const changed = { ...issue, status: 'Done' };
+  const assignment = { ...before.assignments[0], jira: changed };
+  expect(tracker.importJiraIssue(site, changed)).toEqual({ assignment, created: false });
+  expect(tracker.snapshot()).toEqual({ ...before, assignments: [assignment] });
+  const next = tracker.callTool('register_task', { title: 'Another agent', jira_key: issue.key });
+  expect(next.task_id).toBe(run.task_id);
+});
+
+it.each(['OLD-1', 'APP-1'])(
+  'reuses an unsynced assignment under %s when Jira resolves OLD-1 to APP-1',
+  (key) => {
+    const { task_id } = tracker.callTool('register_task', { title: 'Local title', jira_key: key });
+    const before = tracker.snapshot();
+    const imported = tracker.importJiraIssue(site, issue, 'OLD-1');
+    expect(imported).toEqual({
+      assignment: { ...before.assignments[0], jira: issue },
+      created: false,
+    });
+    expect(imported.assignment.id).toBe(task_id);
+    expect(tracker.importJiraIssue(site, issue, issue.key)).toEqual(imported);
+    expect(tracker.snapshot()).toEqual({ ...before, assignments: [imported.assignment] });
+  },
+);
+
+it('imports atomically and drops site-specific issue details when switching Jira sites', () => {
+  const { assignment } = tracker.importJiraIssue(site, issue);
+  const second = 'https://two.atlassian.net';
+  const other = { ...issue, key: 'NEW-2', url: second + '/browse/NEW-2', summary: 'New site' };
+  const before = tracker.snapshot();
+  const db = new Database(join(dir, 'tracker.sqlite3'));
+  try {
+    db.exec(
+      "CREATE TRIGGER fail BEFORE INSERT ON jira_issues BEGIN SELECT RAISE(ABORT, 'Cache failure'); END",
+    );
+    expect(() => tracker.importJiraIssue(second, other)).toThrow();
+    expect(tracker.snapshot()).toEqual(before);
+    db.exec('DROP TRIGGER fail');
+  } finally {
+    db.close();
+  }
+  tracker.importJiraIssue(second, other);
+  const old = tracker.snapshot().assignments.find((task) => task.id === assignment.id);
+  expect(old).toEqual({ ...assignment, jira: undefined });
+  expect(old).toMatchObject({ title: 'APP-1', project: 'APP' });
+});
+
 it('refreshes only linked Jira metadata and clears the cache on site changes', () => {
   tracker.callTool('register_task', { title: 'Unlinked' });
   tracker.callTool('register_task', { title: 'Work', jira_key: 'APP-1' });
-  tracker.setJiraSite('https://one.atlassian.net');
+  tracker.setJiraSite(site);
   expect(tracker.pendingJiraKeys()).toEqual(['APP-1']);
-  const issue = {
-    key: 'APP-1',
-    summary: 'Jira title',
-    status: 'Open',
-    priority: 'High',
-    project: 'App',
-    url: 'https://one.atlassian.net/browse/APP-1',
-    updatedAt: Date.now(),
-  };
   tracker.saveJira('APP-1', issue);
-  tracker.setJiraSite('https://one.atlassian.net');
+  tracker.setJiraSite(site);
   expect(tracker.snapshot().assignments.find((task) => task.jiraKey)).toMatchObject({
     title: 'Work',
     jira: issue,

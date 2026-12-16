@@ -11,6 +11,7 @@ import {
   Menu,
   Moon,
   PanelLeft,
+  Plus,
   Settings,
   Sun,
   Unplug,
@@ -35,6 +36,7 @@ import {
 import { collect, sessionLabel, type Work } from '@/domain/view';
 import type { Workspace as Model } from '@/domain/workspace';
 import { AssignmentDetails, AssignmentList, type LoadHistory } from './assignments';
+import { AddJiraIssueDialog, type AddJiraIssue } from './add-jira-issue';
 import { ActivityTimeline, AttentionQueue, Handoff, StatusIndicator, TimeAgo } from './activity';
 import s from './workspace.module.css';
 
@@ -350,6 +352,7 @@ export type WorkspaceProps = {
   dark: boolean;
   toggleTheme: () => void;
   initialView?: View;
+  addIssue: AddJiraIssue;
   refresh?: () => Promise<void>;
   loadHistory?: LoadHistory;
 };
@@ -360,6 +363,7 @@ export function Workspace({
   dark,
   toggleTheme,
   initialView = 'Overview',
+  addIssue,
   refresh,
   loadHistory,
 }: WorkspaceProps) {
@@ -367,6 +371,8 @@ export function Workspace({
     [project, setProject] = useState(all),
     [collapsed, setCollapsed] = useState(false),
     [mobile, setMobile] = useState(false),
+    [adding, setAdding] = useState(false),
+    [listVersion, resetFilters] = useState(0),
     [id, open] = useState('');
   const tasks = collect(data);
   const projects = Array.from(
@@ -407,9 +413,11 @@ export function Workspace({
       description={
         items.length
           ? 'All assignments in this project are complete.'
-          : data.tracking.mcpInstalled
-            ? 'Ask Codex to register a task to start tracking progress.'
-            : 'Connect Codex to track your Jira and standalone work.'
+          : data.jira.site
+            ? 'Add a Jira issue or ask Codex to register a task.'
+            : data.tracking.mcpInstalled
+              ? 'Ask Codex to register a task to start tracking progress.'
+              : 'Connect Codex to track your Jira and standalone work.'
       }
     >
       <Button variant="secondary" onPress={() => goto(items.length ? 'Assignments' : 'Settings')}>
@@ -455,15 +463,22 @@ export function Workspace({
           <div className={s.title}>
             <h1>{overview ? 'Workspace overview' : view}</h1>
             {view !== 'Settings' && (
-              <Select
-                label="Project"
-                options={[
-                  { id: all, label: 'All projects' },
-                  ...projects.map((p) => ({ id: p, label: p })),
-                ]}
-                value={selected}
-                onChange={choose}
-              />
+              <div className={s.titleActions}>
+                <Select
+                  label="Project"
+                  options={[
+                    { id: all, label: 'All projects' },
+                    ...projects.map((p) => ({ id: p, label: p })),
+                  ]}
+                  value={selected}
+                  onChange={choose}
+                />
+                {(overview || view === 'Assignments') && (
+                  <Button onPress={() => setAdding(true)}>
+                    <Plus aria-hidden size={16} /> Add Jira issue
+                  </Button>
+                )}
+              </div>
             )}
           </div>
           {data.jira.error && (
@@ -484,7 +499,7 @@ export function Workspace({
                   </div>
                 )}
                 <AssignmentList
-                  key={view + selected}
+                  key={view + selected + ':' + listVersion}
                   items={overview ? active : items}
                   agents={sessions}
                   {...{ now, open, empty }}
@@ -515,6 +530,26 @@ export function Workspace({
           {view === 'Settings' && <Preferences {...{ data, dark, toggleTheme, refresh }} />}
         </main>
       </div>
+      {adding && (
+        <AddJiraIssueDialog
+          site={data.jira.site}
+          assignments={data.assignments}
+          addIssue={addIssue}
+          onClose={() => setAdding(false)}
+          onSettings={() => {
+            setAdding(false);
+            goto('Settings');
+          }}
+          onSelect={(task) => {
+            setAdding(false);
+            if (selected !== all && selected !== (task.jira?.project ?? task.project)) choose(all);
+            if (overview && tasks.find((t) => t.id === task.id)?.complete) goto('Assignments');
+            resetFilters((version) => version + 1);
+            // Release the dialog's focus scope before mounting the assignment drawer.
+            requestAnimationFrame(() => open(task.id));
+          }}
+        />
+      )}
       {current && (
         <AssignmentDetails
           key={current.id}

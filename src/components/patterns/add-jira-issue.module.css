@@ -1,0 +1,28 @@
+.form {
+  display: grid;
+  gap: var(--spacing-lg);
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.form p {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+.existing {
+  display: grid;
+  gap: var(--spacing-xxs);
+  padding: var(--spacing-sm);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-sm);
+  font: var(--type-small);
+}
+.existing strong {
+  font: var(--type-technical-medium);
+  color: var(--color-text-primary);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--spacing-xs);
+}

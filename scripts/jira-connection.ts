@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { parseJiraReference } from '../src/domain/jira-reference';
 import {
   fetchIssue,
   jiraConfig,
@@ -11,17 +12,10 @@ import {
 // Only contact the tenant's public discovery endpoint. Never send credentials
 // to a URL from a browser link or follow a redirect to a different host.
 export async function discoverIssue(link: string) {
-  const url = URL.parse(link);
-  const issue = url?.pathname.match(/^\/browse\/([A-Z][A-Z0-9_]*-[1-9]\d*)\/?$/i);
-  if (
-    !url ||
-    !issue ||
-    url.username ||
-    url.password ||
-    !jiraConfig.shape.site.safeParse(url.origin).success
-  )
+  const issue = parseJiraReference(link);
+  if (!issue?.site)
     throw new Error('Use an issue link like https://example.atlassian.net/browse/APP-123.');
-  const site = url.origin;
+  const { site, key } = issue;
   try {
     const response = await fetch(site + '/_edge/tenant_info', {
       redirect: 'error',
@@ -29,7 +23,7 @@ export async function discoverIssue(link: string) {
     });
     if (!response.ok) throw new Error();
     const cloudId = jiraConfig.shape.cloudId.parse((await response.json()).cloudId);
-    return { site, cloudId, key: issue[1].toUpperCase() };
+    return { site, cloudId, key };
   } catch {
     throw new Error('Could not look up the Cloud ID. Check the Jira site and your connection.');
   }

@@ -3,12 +3,13 @@ import { promisify } from 'node:util';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { jiraKeyPattern, jiraSitePattern, parseJiraReference } from '../domain/jira-reference';
 import type { JiraIssue } from '@/domain/types';
 import type { JiraStatus } from '@/domain/workspace';
 import { openTracker, resolveDataDir } from '../../packages/tracker';
 
 export const jiraConfig = z.object({
-  site: z.string().regex(/^https:\/\/[a-z0-9][a-z0-9-]*\.atlassian\.net$/i),
+  site: z.string().regex(jiraSitePattern),
   cloudId: z.string().uuid(),
   email: z.email(),
 });
@@ -23,7 +24,7 @@ export function config() {
 }
 const named = z.object({ name: z.string() });
 const issueShape = z.object({
-  key: z.string(),
+  key: z.string().max(64).regex(jiraKeyPattern),
   fields: z.object({
     summary: z.string(),
     status: named,
@@ -36,6 +37,7 @@ export class SyncError extends Error {
   constructor(
     message: string,
     readonly retryAt = 0,
+    readonly httpStatus = 502,
   ) {
     super(message);
   }
@@ -53,7 +55,7 @@ export async function readJiraToken(cfg: JiraConfig) {
 }
 
 export async function fetchIssue(cfg: JiraConfig, key: string, token: string): Promise<JiraIssue> {
-  if (!/^[A-Z][A-Z0-9_]*-\d+$/.test(key)) throw new SyncError('Invalid issue key.');
+  if (!jiraKeyPattern.test(key) || key.length > 64) throw new SyncError('Invalid issue key.');
   const url = new URL(
     'https://api.atlassian.com/ex/jira/' + cfg.cloudId + '/rest/api/3/issue/' + key,
   );
@@ -72,9 +74,16 @@ export async function fetchIssue(cfg: JiraConfig, key: string, token: string): P
       throw new SyncError(
         'Jira rate limited requests. Cached details are shown.',
         Date.now() + (Number(response.headers.get('Retry-After')) || 300) * 1000,
+        429,
       );
     if ([401, 403].includes(response.status))
       throw new SyncError('Check Jira credentials and issue access.');
+    if (response.status === 404)
+      throw new SyncError(
+        'Could not find ' + key + ' (HTTP 404). Check the key and your access.',
+        0,
+        404,
+      );
     throw new SyncError('Could not refresh ' + key + ' (HTTP ' + response.status + ').');
   }
   const { key: resolved, fields: f } = issueShape.parse(await response.json());
@@ -94,6 +103,33 @@ let nextAttempt = 0,
   rateLimitUntil = 0,
   pending: Promise<void> | undefined;
 const attempted = new Set<string>();
+
+export async function lookupJiraIssue(input: string) {
+  const reference = parseJiraReference(input);
+  if (!reference) throw new SyncError('Enter a Jira issue URL or a key like APP-123.', 0, 400);
+  const cfg = config();
+  if (!cfg) throw new SyncError('Connect Jira in Settings before adding an issue.', 0, 409);
+  if (reference.site && reference.site !== cfg.site.toLowerCase())
+    throw new SyncError('Use a link from the connected Jira site.', 0, 400);
+  if (Date.now() < rateLimitUntil)
+    throw new SyncError('Jira is rate limiting requests. Try again later.', rateLimitUntil, 429);
+
+  try {
+    const token = await readJiraToken(cfg);
+    const issue = await fetchIssue(cfg, reference.key, token);
+    if (config()?.site !== cfg.site)
+      throw new SyncError('Your Jira connection changed. Try again.', 0, 409);
+    return { site: cfg.site, issue, requestedKey: reference.key };
+  } catch (error) {
+    if (error instanceof SyncError && error.retryAt) {
+      rateLimitUntil = error.retryAt;
+      throw new SyncError('Jira is rate limiting requests. Try again later.', rateLimitUntil, 429);
+    }
+    if (error instanceof SyncError) throw error;
+    throw new SyncError('Could not read the issue. Check your connection and Jira token.');
+  }
+}
+
 export function jiraStatus(): JiraStatus {
   try {
     return { ...status, site: config()?.site, refreshing: status.refreshing ?? false };

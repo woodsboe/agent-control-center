@@ -127,14 +127,16 @@ export function AssignmentRow({
   return (
     <li className={s.task}>
       <div className={s.gridRow}>
-        <IconButton
-          size="sm"
-          aria-label={(expanded ? 'Collapse ' : 'Expand ') + task.title}
-          aria-expanded={expanded}
-          onPress={() => setExpanded(!expanded)}
-        >
-          <Chevron size={15} />
-        </IconButton>
+        {main && (
+          <IconButton
+            size="sm"
+            aria-label={(expanded ? 'Collapse ' : 'Expand ') + task.title}
+            aria-expanded={expanded}
+            onPress={() => setExpanded(!expanded)}
+          >
+            <Chevron size={15} />
+          </IconButton>
+        )}
         <Button variant="plain" className={s.identity} onPress={() => open(task.id)}>
           <span>
             <code>{task.jira?.key ?? task.jiraKey ?? 'Standalone'}</code>
@@ -143,14 +145,23 @@ export function AssignmentRow({
           </span>
           <strong>{task.title}</strong>
         </Button>
-        <span className={s.who}>
-          <Bot size={15} />
-          {name}
-        </span>
-        <span className={s.stage}>
-          {label(main?.stage ?? 'registered')}
-          <StatusIndicator state={main?.agent?.state ?? 'unknown'} />
-        </span>
+        {main ? (
+          <>
+            <span className={s.who}>
+              <Bot size={15} />
+              {name}
+            </span>
+            <span className={s.stage}>
+              {label(main.stage)}
+              <StatusIndicator state={main.agent?.state ?? 'unknown'} />
+            </span>
+          </>
+        ) : (
+          <span className={s.noAgent}>
+            <Bot size={15} />
+            No agent runs yet
+          </span>
+        )}
         <TimeAgo time={task.updatedAt} now={now} />
       </div>
       {expanded && runs.map((run) => <AgentRun run={run} compact key={run.id} />)}
@@ -279,6 +290,20 @@ export function AssignmentDetails({
               content: (
                 <div className={s.stack}>
                   {!!pending.length && <AttentionQueue data={data} items={pending} />}
+                  {!task.contributions.length && (
+                    <EmptyState
+                      title="No agent runs yet"
+                      icon={<Bot size={20} />}
+                      description={
+                        task.jiraKey && (
+                          <>
+                            Ask Codex to register this work with the Jira key{' '}
+                            <code>{task.jiraKey}</code>.
+                          </>
+                        )
+                      }
+                    />
+                  )}
                   {task.contributions.map((run) => (
                     <AgentRun run={run} key={run.id} />
                   ))}

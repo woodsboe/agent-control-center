@@ -315,6 +315,164 @@ describe('read-only Jira sync', () => {
   });
 });
 
+describe('add a Jira issue from the dashboard', () => {
+  async function add(issue: string, init?: RequestInit) {
+    const { POST } = await import('../src/app/api/jira/issues/route');
+    return POST(
+      new Request(origin + '/api/jira/issues', {
+        method: 'POST',
+        headers: { host, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ issue }),
+        ...init,
+      }),
+    );
+  }
+
+  it('imports a key and opens the same assignment for a pasted URL without starting an agent', async () => {
+    configure();
+    transport.mockResolvedValueOnce(issue()).mockResolvedValueOnce(issue('WEB-1', 'Updated'));
+    const first = await add('  web-1  ');
+    expect(first.status).toBe(201);
+    expect(first.headers.get('cache-control')).toContain('no-store');
+    const saved = await first.json();
+    expect(saved).toMatchObject({
+      created: true,
+      assignment: {
+        jiraKey: 'WEB-1',
+        jira: { summary: 'Checkout', project: 'Shop', url: cfg.site + '/browse/WEB-1' },
+      },
+    });
+    const repeated = await add(cfg.site + '/browse/web-1/?source=copy#note');
+    expect(repeated.status).toBe(200);
+    const updated = await repeated.json();
+    expect(updated).toMatchObject({
+      created: false,
+      assignment: { id: saved.assignment.id, jira: { summary: 'Updated' } },
+    });
+    const snapshot = tracker.snapshot();
+    expect(snapshot.assignments).toEqual([updated.assignment]);
+    expect(snapshot.runs).toEqual([]);
+    expect(snapshot.events).toHaveLength(1);
+    expect(tracker.pendingJiraKeys()).toEqual(['WEB-1']);
+    for (const [url, init] of transport.mock.calls) {
+      const target = new URL(String(url));
+      expect(target.origin + target.pathname).toBe(
+        'https://api.atlassian.com/ex/jira/' + cfg.cloudId + '/rest/api/3/issue/WEB-1',
+      );
+      expect(target.searchParams.has('source')).toBe(false);
+      expect(init?.method ?? 'GET').toBe('GET');
+      expect(init?.body).toBeUndefined();
+    }
+    expect(save).not.toHaveBeenCalled();
+    const exposed = JSON.stringify([saved, updated, snapshot]);
+    expect(exposed).not.toContain(fakeToken);
+    expect(exposed).not.toContain(cfg.email);
+  });
+
+  it.each([
+    '/jira/software/projects/WEB/issues/WEB-1',
+    '/jira/software/projects/WEB/boards/2?selectedIssue=web-1',
+  ])('extracts the selected issue from %s', async (path) => {
+    configure();
+    transport.mockResolvedValueOnce(issue());
+    const result = await add(cfg.site + path);
+    expect(result.status).toBe(201);
+    expect(new URL(String(transport.mock.calls[0][0])).pathname).toMatch(/\/issue\/WEB-1$/);
+  });
+
+  it('rejects foreign requests, invalid payloads and unrelated Jira sites before reading Keychain', async () => {
+    expect((await add('WEB-1')).status).toBe(409);
+    configure();
+    const headers = { host, 'content-type': 'application/json' };
+    expect((await add('WEB-1', { headers })).status).toBe(403);
+    expect(
+      (await add('WEB-1', { headers: { ...headers, origin: 'https://other.example' } })).status,
+    ).toBe(403);
+    expect(
+      (await add('WEB-1', { headers: { host, origin, 'content-type': 'text/plain' } })).status,
+    ).toBe(415);
+    for (const body of ['{', '{}', '{"issue":2}', '{"issue":"WEB-1","extra":true}'])
+      expect((await add('WEB-1', { body })).status).toBe(400);
+    for (const input of [
+      '',
+      'WEB-0',
+      'WEB-1/../WEB-2',
+      'https://another.atlassian.net/browse/WEB-1',
+      'https://example.atlassian.net.evil.com/browse/WEB-1',
+      'https://user@example.atlassian.net/browse/WEB-1',
+      cfg.site + '/browse/WEB-1/comments',
+      'a'.repeat(4097),
+    ])
+      expect((await add(input)).status).toBe(400);
+    expect(keychain).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+    expect(tracker.snapshot().assignments).toEqual([]);
+  });
+
+  it('leaves local data unchanged and hides private errors when a lookup fails', async () => {
+    configure();
+    const before = tracker.snapshot();
+    async function expectFailure(status: number) {
+      const result = await add('WEB-1');
+      expect(result.status).toBe(status);
+      const body = await result.json();
+      expect(body.error).toBeTruthy();
+      expect(JSON.stringify(body)).not.toContain(fakeToken);
+      expect(tracker.snapshot()).toEqual(before);
+    }
+    keychain.mockImplementationOnce((_command, _args, _options, callback) =>
+      callback(new Error(fakeToken)),
+    );
+    await expectFailure(502);
+    expect(transport).not.toHaveBeenCalled();
+    transport.mockResolvedValueOnce(new Response(fakeToken, { status: 404 }));
+    await expectFailure(404);
+    transport.mockResolvedValueOnce(new Response(fakeToken, { status: 401 }));
+    await expectFailure(502);
+    transport.mockRejectedValueOnce(new Error(fakeToken));
+    await expectFailure(502);
+    transport.mockResolvedValueOnce(Response.json({ key: fakeToken }));
+    await expectFailure(502);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('discards a lookup if the request is cancelled or the Jira site changes mid-flight', async () => {
+    configure();
+    const controller = new AbortController();
+    transport.mockImplementationOnce(async () => {
+      controller.abort();
+      return issue();
+    });
+    expect((await add('WEB-1', { signal: controller.signal })).ok).toBe(false);
+    transport.mockImplementationOnce(async () => {
+      const other = { ...cfg, site: 'https://other.atlassian.net' };
+      writeFileSync(join(dir, 'jira.json'), JSON.stringify(other));
+      return issue();
+    });
+    expect((await add('WEB-1')).status).toBe(409);
+    expect(tracker.snapshot().assignments).toEqual([]);
+    expect(tracker.snapshot().events).toEqual([]);
+  });
+
+  it('shares the Jira retry window with background sync and allows an import after it expires', async () => {
+    configure();
+    const { refreshJira } = await import('../src/server/jira');
+    tracker.callTool('register_task', { title: 'Linked', jira_key: 'WEB-2' });
+    transport
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '60' } }))
+      .mockResolvedValueOnce(issue());
+    expect((await add('WEB-1')).status).toBe(429);
+    vi.advanceTimersByTime(59_999);
+    await refreshJira(true);
+    expect((await add('WEB-1')).status).toBe(429);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(tracker.pendingJiraKeys()).toEqual(['WEB-2']);
+    vi.advanceTimersByTime(1);
+    expect((await add('WEB-1')).status).toBe(201);
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('localhost API', () => {
   it('allows same-origin and local reads, including IPv6, but rejects foreign and missing hosts', async () => {
     const { isLocal, read, stream, sync } = await import('../src/server/api');

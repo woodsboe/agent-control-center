@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { jiraKeyPattern } from '../../src/domain/jira-reference';
 import { stages } from '../../src/domain/types';
 import type { Db } from './database';
 import { assignments, history, snapshot } from './read';
-import { attention, deliverables, events, projects, runs, tasks } from './schema';
+import { attention, deliverables, events, jira, projects, runs, tasks } from './schema';
 
 const id = z.uuid();
 const summary = z.string().trim().min(1).max(1000);
@@ -20,13 +21,7 @@ export const toolSchemas = {
   register_task: z.strictObject({
     title,
     project: title.optional(),
-    jira_key: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .max(64)
-      .regex(/^[A-Z][A-Z0-9_]*-[1-9]\d*$/)
-      .optional(),
+    jira_key: z.string().trim().toUpperCase().max(64).regex(jiraKeyPattern).optional(),
     task_id: id.optional(),
   }),
   update_stage: z.strictObject({
@@ -70,29 +65,50 @@ export type ToolName = keyof typeof toolSchemas;
 export type WriteTool = Exclude<ToolName, 'list_tasks' | 'get_task'>;
 export type WriteResult = { task_id: string; run_id: string; receipt: string; blocker_id?: string };
 
-function register(db: Db, input: unknown, now: number) {
+function findJiraTask(db: Db, key: string) {
+  // Jira can return a new key after a move. Keep the original local link and its runs.
+  return (
+    db.select().from(tasks).where(eq(tasks.jiraKey, key)).get() ??
+    db
+      .select({ task: tasks })
+      .from(jira)
+      .innerJoin(tasks, eq(tasks.jiraKey, jira.key))
+      .where(sql`json_extract(${jira.issue}, '$.key') = ${key}`)
+      .get()?.task
+  );
+}
+
+export function ensureAssignment(db: Db, input: unknown, now: number, requestedKey?: string) {
   const { task_id, jira_key, title, project } = toolSchemas.register_task.parse(input);
-  const existing = task_id
-    ? db.select().from(tasks).where(eq(tasks.id, task_id)).get()
-    : jira_key
-      ? db.select().from(tasks).where(eq(tasks.jiraKey, jira_key)).get()
+  let existing = jira_key
+    ? findJiraTask(db, jira_key)
+    : task_id
+      ? db.select().from(tasks).where(eq(tasks.id, task_id)).get()
       : undefined;
-  if (task_id && !existing) throw new Error('Unknown task_id');
-  if (jira_key && existing && existing.jiraKey !== jira_key)
-    throw new Error('Jira key does not match task');
-  const taskId = existing?.id ?? randomUUID();
-  if (!existing) {
-    const name = project ?? jira_key?.split('-')[0] ?? 'Personal';
-    db.insert(projects).values({ name }).onConflictDoNothing().run();
-    db.insert(tasks)
-      .values({ id: taskId, title, project: name, jiraKey: jira_key, updatedAt: now })
-      .run();
-  }
+  // An agent may already have registered the pasted key before its first sync.
+  if (!existing && requestedKey && requestedKey !== jira_key)
+    existing = findJiraTask(db, requestedKey);
+  if (task_id && existing?.id !== task_id)
+    throw new Error(jira_key ? 'Jira key does not match task' : 'Unknown task_id');
+  if (existing) return { task: existing, created: false };
+
+  const name = project ?? jira_key?.split('-')[0] ?? 'Personal';
+  db.insert(projects).values({ name }).onConflictDoNothing().run();
+  const task = db
+    .insert(tasks)
+    .values({ id: randomUUID(), title, project: name, jiraKey: jira_key, updatedAt: now })
+    .returning()
+    .get();
+  return { task, created: true };
+}
+
+function register(db: Db, input: unknown, now: number) {
+  const { task, created } = ensureAssignment(db, input, now);
   const run = db
     .insert(runs)
     .values({
       id: randomUUID(),
-      taskId,
+      taskId: task.id,
       stage: 'registered',
       updatedAt: now,
     })
@@ -100,7 +116,7 @@ function register(db: Db, input: unknown, now: number) {
     .get();
   return {
     run,
-    message: existing ? 'Joined assignment' : 'Registered assignment',
+    message: created ? 'Registered assignment' : 'Joined assignment',
     blockerId: undefined,
   };
 }

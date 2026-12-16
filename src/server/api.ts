@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { getTrackingStatus } from '../../packages/codex-hooks/config';
 import { getRetentionDays, openTracker, type Tracker } from '../../packages/tracker';
-import { jiraStatus, refreshJira } from './jira';
+import { jiraStatus, lookupJiraIssue, refreshJira, SyncError } from './jira';
 import type { Workspace } from '@/domain/workspace';
 
 export function isLocal(request: Request) {
@@ -46,6 +46,34 @@ export async function sync(req: Request) {
   if (!isLocal(req)) return denied();
   await refreshJira(true);
   return Response.json(jiraStatus());
+}
+
+const issueInput = z.strictObject({ issue: z.string().max(4096) });
+export async function addJiraIssue(req: Request) {
+  if (!isLocal(req)) return denied();
+  if (req.headers.get('content-type')?.split(';')[0].trim() !== 'application/json')
+    return Response.json({ error: 'Expected JSON.' }, { status: 415 });
+  const input = issueInput.safeParse(await req.json().catch(() => null));
+  if (!input.success)
+    return Response.json({ error: 'Enter a Jira issue URL or key.' }, { status: 400 });
+  try {
+    const { issue, site, requestedKey } = await lookupJiraIssue(input.data.issue);
+    req.signal.throwIfAborted();
+    const db = openTracker();
+    try {
+      const result = db.importJiraIssue(site, issue, requestedKey);
+      return Response.json(result, {
+        status: result.created ? 201 : 200,
+        headers: { 'Cache-Control': 'private, no-store' },
+      });
+    } finally {
+      db.close();
+    }
+  } catch (error) {
+    if (error instanceof SyncError)
+      return Response.json({ error: error.message }, { status: error.httpStatus });
+    return Response.json({ error: 'Could not add the issue to this workspace.' }, { status: 500 });
+  }
 }
 
 // Every change is a full snapshot, so reconnecting clients can recover even after retention pruning.
