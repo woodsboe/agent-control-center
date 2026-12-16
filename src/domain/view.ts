@@ -2,6 +2,8 @@ import type { AgentSession, Assignment, Run, Snapshot, Execution } from './types
 export type Contribution = Run & { agent?: AgentSession };
 export interface Work extends Assignment {
   contributions: Contribution[];
+  agentCount: number;
+  primaryRun?: Contribution;
   complete: boolean;
 }
 export const label = (s: string) => s[0].toUpperCase() + s.slice(1).replaceAll('_', ' ');
@@ -15,11 +17,15 @@ export function collect(data: Snapshot): Work[] {
   }
   return data.assignments.map((task) => {
     const contributions = groups.get(task.id) ?? [];
+    const linked = contributions.filter((run) => run.agent);
+    const candidates = linked.length ? linked : contributions;
     return {
       ...task,
       title: task.jira?.summary || task.title,
       project: task.jira?.project || task.project,
       contributions,
+      agentCount: new Set(linked.map((run) => run.sessionId)).size,
+      primaryRun: candidates.find((run) => run.stage !== 'completed') ?? candidates[0],
       complete: !!contributions.length && contributions.every((r) => r.stage === 'completed'),
     };
   });

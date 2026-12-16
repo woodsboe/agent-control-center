@@ -121,13 +121,12 @@ export function AssignmentRow({
   defaultExpanded?: boolean;
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
-  const runs = task.contributions;
-  const main = runs.find((r) => r.stage !== 'completed') ?? runs[0];
+  const { contributions: runs, primaryRun: main, agentCount } = task;
   const canStart =
     task.jiraKey &&
     (!main || (runs.length === 1 && !main.sessionId && main.stage === 'registered'));
   const Chevron = expanded ? ChevronDown : ChevronRight;
-  const name = runs.length > 1 ? runs.length + ' agents' : (main?.agent?.name ?? 'Unassigned');
+  const name = agentCount > 1 ? agentCount + ' agents' : (main?.agent?.name ?? 'Unassigned');
   return (
     <li className={s.task}>
       <div className={s.gridRow}>
@@ -160,7 +159,7 @@ export function AssignmentRow({
               {canStart ? (
                 <StartInCodex task={task} compact />
               ) : (
-                <StatusIndicator state={main.agent?.state ?? 'unknown'} />
+                <StatusIndicator state={main?.agent?.state ?? 'unknown'} />
               )}
             </span>
           </>
@@ -207,7 +206,7 @@ export function AssignmentList({
             {result.map((task, i) => (
               <AssignmentRow
                 key={task.id}
-                defaultExpanded={i === 0 && task.contributions.length > 1}
+                defaultExpanded={i === 0 && task.agentCount > 1}
                 {...{ task, now, open }}
               />
             ))}

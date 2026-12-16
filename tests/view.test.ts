@@ -10,7 +10,7 @@ describe('assignment groups', () => {
     data.runs = data.runs.filter((run) => run.taskId !== issue.id);
     const items = collect(data);
     const imported = items[0];
-    expect(imported).toMatchObject({ complete: false, contributions: [] });
+    expect(imported).toMatchObject({ complete: false, contributions: [], agentCount: 0 });
     expect(filterWork(items, initialFilter)).toContain(imported);
     const jira = { ...initialFilter, source: 'jira' };
     for (const query of ['mon-142', 'moved-1', 'Montana', 'variation picker']) {
@@ -25,6 +25,35 @@ describe('assignment groups', () => {
     ]) {
       expect(filterWork(items, { ...initialFilter, ...filter })).not.toContain(imported);
     }
+  });
+
+  it('keeps unassigned registrations without counting them or hiding the linked run', () => {
+    const data = example();
+    const linked = data.runs[0];
+    const registration = {
+      id: 'unassigned',
+      taskId: linked.taskId,
+      stage: 'registered' as const,
+      updatedAt: linked.updatedAt + 1,
+    };
+    data.runs = [registration];
+    expect(collect(data)[0]).toMatchObject({ agentCount: 0, primaryRun: registration });
+
+    data.runs.push(linked);
+    const task = collect(data)[0];
+    expect(task.agentCount).toBe(1);
+    expect(task.primaryRun?.agent).toBe(data.sessions[0]);
+    expect(task.contributions.map((run) => run.id)).toEqual([registration.id, linked.id]);
+  });
+
+  it('counts repeated runs once per session and subagents separately within one thread', () => {
+    const data = example();
+    const [main] = data.runs;
+    const subagent = data.runs.at(-1)!;
+    data.runs = [{ ...main, id: 'repeat' }, main];
+    expect(collect(data)[0].agentCount).toBe(1);
+    data.runs.push(subagent);
+    expect(collect(data)[0].agentCount).toBe(2);
   });
 
   it('matches combined filters to a single agent contribution', () => {

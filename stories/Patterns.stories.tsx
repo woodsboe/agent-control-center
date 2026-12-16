@@ -6,6 +6,7 @@ import { figmaDesign } from '@/design/figma';
 import { collect, initialFilter, executionStates } from '@/domain/view';
 import {
   AssignmentDetails as Details,
+  AssignmentList,
   AssignmentRow as Assignment,
   FilterBar as Filters,
 } from '@/components/patterns/assignments';
@@ -39,12 +40,39 @@ export const AssignmentRow: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
+    await expect(canvas.getByText('2 agents')).toBeVisible();
     const button = canvas.getByRole('button', { name: /Expand Improve/ });
     await userEvent.click(button);
     await expect(canvas.getByText('Running keyboard navigation tests')).toBeVisible();
     await expect(canvas.getAllByRole('link')).toHaveLength(2);
     await userEvent.click(button);
     await expect(canvas.queryByText('Running keyboard navigation tests')).not.toBeInTheDocument();
+  },
+};
+export const OneAgentWithUnassignedRegistration: Story = {
+  parameters: pattern(
+    'AssignmentRow',
+    'The row names the linked agent. Expand it to see every run, including registrations without a conversation.',
+  ),
+  render: () => {
+    const [linked] = data.runs;
+    const items = collect({
+      ...data,
+      assignments: [data.assignments[0]],
+      runs: [
+        { id: 'unassigned', taskId: linked.taskId, stage: 'registered', updatedAt: referenceTime },
+        linked,
+      ],
+    });
+    return <AssignmentList items={items} agents={data.sessions} open={open} now={referenceTime} />;
+  },
+  play: async ({ canvas }) => {
+    const row = within(canvas.getByRole('listitem'));
+    await expect(row.getByText('Codex')).toBeVisible();
+    await expect(row.getByText('Running')).toBeVisible();
+    await userEvent.click(row.getByRole('button', { name: /Expand Improve/ }));
+    await expect(row.getByText('Unassigned')).toBeVisible();
+    await expect(row.getAllByRole('link', { name: /Open in Codex/ })).toHaveLength(1);
   },
 };
 export const AgentRun: Story = {
