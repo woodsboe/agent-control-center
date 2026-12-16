@@ -1,0 +1,106 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { getTrackingStatus } from '../../packages/codex-hooks/config';
+import { getRetentionDays, openTracker, type Tracker } from '../../packages/tracker';
+import { jiraStatus, refreshJira } from './jira';
+import type { Workspace } from '@/domain/workspace';
+
+export function isLocal(request: Request) {
+  const host = request.headers.get('host')?.toLowerCase();
+  if (!host || !/^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?$/.test(host)) return false;
+  const origin = request.headers.get('origin');
+  if (origin && origin !== 'http://' + host) return false;
+  if (request.method !== 'GET' && !origin) return false;
+  return !['cross-site', 'same-site'].includes(request.headers.get('sec-fetch-site') ?? '');
+}
+const denied = () => new Response('Forbidden', { status: 403 });
+function workspace(db: Tracker): Workspace {
+  return {
+    ...db.snapshot(),
+    tracking: getTrackingStatus(),
+    retentionDays: getRetentionDays(),
+    jira: jiraStatus(),
+  };
+}
+export function read(section: 'snapshot' | 'assignments' | 'sessions' | 'attention' | 'events') {
+  return function GET(req: Request) {
+    if (!isLocal(req)) return denied();
+    const db = openTracker();
+    try {
+      const headers = { 'Cache-Control': 'private, no-store' };
+      if (section === 'events') {
+        const taskId = new URL(req.url).searchParams.get('taskId');
+        if (taskId !== null && !z.uuid().safeParse(taskId).success) {
+          return new Response('Invalid taskId', { status: 400, headers });
+        }
+        return Response.json(db.history(taskId ?? undefined), { headers });
+      }
+      const current = workspace(db);
+      return Response.json(section === 'snapshot' ? current : current[section], { headers });
+    } finally {
+      db.close();
+    }
+  };
+}
+export async function sync(req: Request) {
+  if (!isLocal(req)) return denied();
+  await refreshJira(true);
+  return Response.json(jiraStatus());
+}
+
+// Every change is a full snapshot, so reconnecting clients can recover even after retention pruning.
+export function stream(request: Request) {
+  if (!isLocal(request)) return denied();
+  const db = openTracker();
+  let previous = '',
+    ticks = 0,
+    timer: ReturnType<typeof setInterval> | undefined;
+  let closed = false,
+    abort: () => void = () => {};
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(timer);
+    db.close();
+    request.signal.removeEventListener('abort', abort);
+  };
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      function poll() {
+        if (closed || controller.desiredSize === 0) return;
+        try {
+          if (ticks % 5 === 0) void refreshJira();
+          const data = JSON.stringify(workspace(db));
+          if (previous !== data) {
+            const id = createHash('sha256').update(data).digest('hex').slice(0, 20);
+            controller.enqueue(encoder.encode('id: ' + id + '\ndata: ' + data + '\n\n'));
+            previous = data;
+          } else if (ticks % 15 === 0) controller.enqueue(encoder.encode(': keep-alive\n\n'));
+          ticks++;
+        } catch {
+          cleanup();
+          controller.close();
+        }
+      }
+      abort = () => {
+        if (!closed) {
+          cleanup();
+          controller.close();
+        }
+      };
+      if (request.signal.aborted) return abort();
+      request.signal.addEventListener('abort', abort, { once: true });
+      timer = setInterval(poll, 1000);
+      poll();
+    },
+    cancel: cleanup,
+  });
+  return new Response(body, {
+    headers: {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      'X-Accel-Buffering': 'no',
+    },
+  });
+}

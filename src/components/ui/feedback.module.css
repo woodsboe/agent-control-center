@@ -1,0 +1,114 @@
+.badge {
+  --tone: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px var(--spacing-xs);
+  min-height: 21px;
+  border-radius: var(--radius-sm);
+  background-color: color-mix(in srgb, var(--tone) 10%, var(--color-bg-primary));
+  color: color-mix(in srgb, var(--tone) 70%, var(--color-text-primary));
+  font: var(--type-caption);
+  white-space: nowrap;
+}
+
+.badge[data-tone='accent'] {
+  --tone: var(--color-accent);
+}
+.badge[data-tone='info'] {
+  --tone: var(--color-status-review);
+}
+.badge[data-tone='warning'] {
+  --tone: var(--color-status-blocked);
+}
+.badge[data-tone='success'] {
+  --tone: var(--color-status-running);
+}
+.badge[data-tone='danger'] {
+  --tone: var(--color-status-failed);
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.progress {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--color-text-secondary);
+  font: var(--type-code);
+}
+
+.track,
+.fill {
+  display: block;
+  height: 5px;
+  border-radius: var(--radius-sm);
+}
+
+.track {
+  flex: 1;
+  background: var(--color-border-default);
+  overflow: hidden;
+}
+
+.fill {
+  background: var(--color-accent);
+}
+
+.progress[data-indeterminate] .fill {
+  animation: progress 1.5s ease-in-out infinite alternate;
+}
+
+@keyframes progress {
+  to {
+    transform: translateX(150%);
+  }
+}
+
+.skeleton {
+  display: block;
+  background: var(--color-border-default);
+  border-radius: var(--radius-sm);
+  animation: pulse 1.25s ease-in-out infinite alternate;
+}
+
+@keyframes pulse {
+  to {
+    opacity: 0.55;
+  }
+}
+
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xl) var(--spacing-md);
+  color: var(--color-text-secondary);
+  font: var(--type-technical);
+  text-align: center;
+}
+
+.empty strong {
+  color: var(--color-text-primary);
+  font: var(--type-heading);
+}
+
+.empty > div {
+  max-width: 40ch;
+}
+
+.empty > button {
+  margin-block-start: var(--spacing-xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton,
+  .progress[data-indeterminate] .fill {
+    animation: none;
+  }
+}

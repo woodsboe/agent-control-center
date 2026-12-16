@@ -1,0 +1,117 @@
+import { execFileSync, execSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { parse } from 'smol-toml';
+import { expect, it } from 'vitest';
+import { openTracker, toolSchemas } from '../packages/tracker';
+
+it('runs the installed CLI, MCP server and hooks in an isolated Codex home without a dashboard', async () => {
+  const temp = mkdtempSync(join(tmpdir(), "acc agent's work-"));
+  const home = join(temp, 'codex');
+  const data = join(temp, 'data');
+  const env = { ...process.env, CODEX_HOME: home, ACC_DATA_DIR: data };
+  const cli = (...args: string[]) =>
+    execFileSync(process.execPath, ['--import', 'tsx', 'packages/codex-hooks/cli.ts', ...args], {
+      env,
+      encoding: 'utf8',
+    });
+  const client = new Client({ name: 'tracker-smoke', version: '1' });
+  try {
+    expect(cli('install', '--dry-run')).toContain('Dry run.');
+    expect(readdirSync(temp)).toEqual([]);
+    cli('install');
+    expect(cli('doctor')).toContain('MCP server: configured');
+    const config = parse(readFileSync(join(home, 'config.toml'), 'utf8')) as {
+      mcp_servers: { agent_control_center: { command: string; args: string[] } };
+    };
+    const { hooks } = JSON.parse(readFileSync(join(home, 'hooks.json'), 'utf8'));
+    const hook = (event: string, extra = {}) => {
+      const input = {
+        session_id: 'codex-session',
+        turn_id: 'turn',
+        hook_event_name: event,
+        cwd: '/private/hidden-value/workspace',
+        prompt: 'hidden-value',
+        tool_input: { command: 'hidden-value' },
+        last_assistant_message: 'hidden-value',
+        ...extra,
+      };
+      const output = execSync(hooks[event][0].hooks[0].command, {
+        input: JSON.stringify(input),
+        cwd: temp,
+        encoding: 'utf8',
+        timeout: 5000,
+      });
+      expect(JSON.parse(output)).toEqual({});
+    };
+    await client.connect(
+      new StdioClientTransport({ ...config.mcp_servers.agent_control_center, cwd: temp }),
+    );
+    const tools = await client.listTools();
+    expect(tools.tools.map((tool) => tool.name).sort()).toEqual(Object.keys(toolSchemas).sort());
+    const registration = await client.callTool({
+      name: 'register_task',
+      arguments: { title: 'Review checkout', jira_key: 'SHOP-123' },
+    });
+    expect(registration.isError).toBeFalsy();
+    expect(registration.structuredContent).toMatchObject({
+      run_id: expect.any(String),
+      task_id: expect.any(String),
+      receipt: expect.any(String),
+    });
+    hook('PostToolUse', {
+      tool_name: 'mcp__agent_control_center__register_task',
+      tool_use_id: 'call-1',
+      tool_response: registration,
+    });
+    const { run_id } = registration.structuredContent as { run_id: string };
+    const update = await client.callTool({
+      name: 'update_stage',
+      arguments: { run_id, stage: 'reviewing' },
+    });
+    expect(update.isError).toBeFalsy();
+    hook('Stop');
+    const tracker = openTracker(data);
+    try {
+      const snapshot = tracker.snapshot();
+      expect(snapshot.runs).toMatchObject([
+        { id: run_id, sessionId: 'codex-session', stage: 'reviewing' },
+      ]);
+      expect(snapshot.sessions).toMatchObject([{ state: 'idle', project: 'workspace' }]);
+      expect(JSON.stringify(snapshot)).not.toContain('hidden-value');
+    } finally {
+      tracker.close();
+    }
+    for (const file of readdirSync(data))
+      expect(readFileSync(join(data, file)).includes('hidden-value')).toBe(false);
+    cli('uninstall');
+    expect(readFileSync(join(home, 'config.toml'), 'utf8')).not.toContain('agent_control_center');
+    expect(cli('uninstall')).toContain('No changes needed.');
+  } finally {
+    await client.close();
+    rmSync(temp, { recursive: true, force: true });
+  }
+}, 30_000);
+
+it('returns no permission decision if the data directory is unavailable', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acc-unavailable-'));
+  try {
+    const file = join(dir, 'not-a-folder');
+    writeFileSync(file, 'original');
+    const result = execFileSync(
+      process.execPath,
+      ['--import', 'tsx', 'packages/codex-hooks/handler.ts', file],
+      {
+        input: JSON.stringify({ session_id: 'abc', hook_event_name: 'PermissionRequest' }),
+        encoding: 'utf8',
+      },
+    );
+    expect(JSON.parse(result)).toEqual({});
+    expect(readFileSync(file, 'utf8')).toBe('original');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

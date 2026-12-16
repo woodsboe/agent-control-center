@@ -1,0 +1,96 @@
+.button {
+  --surface: var(--color-accent);
+  --ink: var(--color-bg-primary);
+  --line: transparent;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-xs);
+  min-height: 34px;
+  padding: 0 var(--spacing-sm);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font: var(--type-technical-medium);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 100ms,
+    border-color 100ms;
+}
+
+.button[data-size='sm'] {
+  padding: 0 var(--spacing-xs);
+  min-height: 28px;
+  font: var(--type-caption);
+  gap: var(--spacing-xxs);
+}
+
+.button[data-variant='secondary'] {
+  --surface: var(--color-bg-primary);
+  --ink: var(--color-text-primary);
+  --line: var(--color-border-default);
+}
+
+.button[data-variant='ghost'] {
+  --surface: transparent;
+  --ink: var(--color-text-secondary);
+}
+
+.button[data-variant='danger'] {
+  --surface: var(--color-status-failed);
+}
+
+.button[data-hovered] {
+  background: color-mix(in srgb, var(--surface), var(--color-text-primary) 7%);
+}
+
+.button[data-pressed] {
+  background: color-mix(in srgb, var(--surface), var(--color-text-primary) 13%);
+}
+
+.plain {
+  display: block;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.plain[data-focus-visible],
+.button[data-focus-visible] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.plain:is([data-disabled], [data-pending]),
+.button:is([data-disabled], [data-pending]) {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.button.icon {
+  width: 34px;
+  padding: 0;
+}
+
+.button.icon[data-size='sm'] {
+  width: 28px;
+}
+
+.button svg {
+  flex: none;
+}
+
+.tooltip {
+  max-width: min(250px, 85vw);
+  border-radius: var(--radius-sm);
+  background: var(--color-text-primary);
+  color: var(--color-bg-primary);
+  font: var(--type-caption);
+  padding: 6px var(--spacing-xs);
+}

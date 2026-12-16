@@ -1,0 +1,12 @@
+node_modules/
+.next/
+next-env.d.ts
+storybook-static/
+*.tsbuildinfo
+test-results/
+playwright-report/
+.DS_Store
+.env*
+*.sqlite*
+*.log
+coverage/

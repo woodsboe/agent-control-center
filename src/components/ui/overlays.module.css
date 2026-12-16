@@ -1,0 +1,104 @@
+.surface,
+.modal {
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  box-shadow:
+    0 2px 6px rgb(0 0 0 / 6%),
+    0 12px 35px rgb(0 0 0 / 10%);
+  color: var(--color-text-primary);
+  font: var(--type-technical);
+}
+
+.surface {
+  min-width: var(--trigger-width);
+  max-width: min(360px, calc(100vw - var(--spacing-xl)));
+  overflow: auto;
+}
+
+.list {
+  padding: var(--spacing-xxs);
+  min-width: 148px;
+  outline: none;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: 7px var(--spacing-xs);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  outline: none;
+}
+
+.item[data-selected] svg {
+  margin-inline-start: auto;
+}
+.item[data-focused] {
+  background-color: var(--color-bg-selected);
+}
+.item[data-focus-visible] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+.item[data-disabled] {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+.popover {
+  padding: var(--spacing-md);
+  outline: none;
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background: rgb(7 13 27 / 32%);
+}
+
+.modal {
+  width: 460px;
+  max-width: calc(100vw - var(--spacing-xl));
+  max-height: calc(100dvh - var(--spacing-xl));
+  overflow: auto;
+  border-radius: var(--radius-lg);
+}
+
+.modal[data-size='sm'] {
+  width: 360px;
+}
+.modal[data-size='lg'] {
+  width: 680px;
+}
+.modal[data-size='drawer'] {
+  max-width: 100vw;
+  max-height: 100dvh;
+  height: 100%;
+  justify-self: end;
+  border: 0;
+  border-inline-start: 1px solid var(--color-border-default);
+  border-radius: 0;
+}
+
+.dialog {
+  padding: var(--spacing-lg);
+  outline: none;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  margin-block-end: var(--spacing-md);
+}
+
+.title h2 {
+  margin: 0;
+  font: var(--type-heading);
+  letter-spacing: -0.02em;
+}

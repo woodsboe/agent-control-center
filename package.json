@@ -1,0 +1,62 @@
+{
+  "name": "agent-control-center",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "packageManager": "pnpm@12.20.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 4120",
+    "build": "next build --webpack",
+    "start": "next start -H 127.0.0.1 -p 4120",
+    "storybook": "storybook dev -h 127.0.0.1 -p 6006 --exact-port --disable-telemetry",
+    "build-storybook": "storybook build --disable-telemetry",
+    "test": "vitest run --project unit",
+    "test:stories": "vitest run --project storybook",
+    "test:e2e": "playwright test",
+    "typecheck": "tsc --noEmit",
+    "tracker": "node --import tsx packages/codex-hooks/cli.ts",
+    "jira": "node --import tsx scripts/jira.ts",
+    "check": "pnpm typecheck && pnpm test && pnpm test:stories && pnpm build-storybook && pnpm build && pnpm test:e2e"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "better-sqlite3": "^12",
+    "drizzle-orm": "^0.45.4",
+    "smol-toml": "^1.4",
+    "tsx": "^4",
+    "zod": "^4",
+    "geist": "^1",
+    "lucide-react": "1.91.0",
+    "next": "^16.5.1",
+    "react": "^19.2",
+    "react-dom": "^19.2",
+    "react-aria-components": "^1.23.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "^5",
+    "@fontsource-variable/geist-mono": "^5",
+    "@storybook/addon-docs": "11.0.5",
+    "@storybook/addon-a11y": "11.0.5",
+    "@storybook/addon-designs": "^13.0.0",
+    "@storybook/addon-vitest": "11.0.5",
+    "@storybook/nextjs-vite": "11.0.5",
+    "@storybook/react": "11.0.5",
+    "storybook": "11.0.5",
+    "vite": "^8",
+    "vitest": "^5",
+    "@vitest/browser-playwright": "^5",
+    "@playwright/test": "^1.59",
+    "playwright": "^1.59",
+    "@types/better-sqlite3": "^7",
+    "@types/node": "^26",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "^6",
+    "prettier": "^3",
+    "@testing-library/react": "^16",
+    "@testing-library/dom": "^10"
+  }
+}

@@ -1,0 +1,266 @@
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { openTracker, type HookEvent, type Tracker } from '../packages/tracker';
+
+let dir: string;
+let tracker: Tracker;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'acc-tracker-'));
+  vi.stubEnv('ACC_DATA_DIR', dir);
+  tracker = openTracker();
+});
+afterEach(() => {
+  tracker.close();
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function hook(event: string, extra: Partial<HookEvent> = {}) {
+  tracker.recordHook({ id: randomUUID(), sessionId: 'root', at: Date.now(), event, ...extra });
+}
+
+it('migrates once, survives restart and records independent runs from parallel processes', async () => {
+  tracker.close();
+  const command = `
+    const tracker = require('./packages/tracker').openTracker()
+    const { run_id } = tracker.callTool('register_task', {title:'Project', jira_key:'app-123'})
+    tracker.callTool('update_progress', {run_id, summary:process.argv[1]})
+    tracker.close()
+  `;
+  await Promise.all(
+    ['Design', 'Tests'].map((label) =>
+      promisify(execFile)(process.execPath, ['--import', 'tsx', '-e', command, label], {
+        env: { ...process.env, ACC_DATA_DIR: dir },
+      }),
+    ),
+  );
+  tracker = openTracker();
+  const db = new Database(join(dir, 'tracker.sqlite3'), { readonly: true });
+  try {
+    expect(db.pragma('user_version', { simple: true })).toBe(2);
+    expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+  } finally {
+    db.close();
+  }
+  const { assignments, runs } = tracker.snapshot();
+  expect(assignments).toHaveLength(1);
+  expect(assignments[0].jiraKey).toBe('APP-123');
+  expect(runs.map((run) => run.summary).sort()).toEqual(['Design', 'Tests']);
+  expect(new Set(runs.map((run) => run.taskId))).toEqual(new Set([assignments[0].id]));
+}, 15000);
+
+it('binds only the matching run, including delayed receipts for a child session', () => {
+  const task = tracker.callTool('register_task', { title: 'Review' });
+  const other = tracker.callTool('register_task', { title: 'Review', task_id: task.task_id });
+  const child = { agentId: 'child', agentType: 'reviewer', turnId: 'one' };
+  hook('SubagentStart', child);
+  expect(tracker.snapshot().runs.every((run) => !run.sessionId)).toBe(true);
+  hook('SubagentStop', child);
+  hook('PostToolUse', { ...child, receipt: task.receipt, id: 'delivery' });
+  hook('PostToolUse', { ...child, receipt: task.receipt, id: 'delivery' });
+  hook('PostToolUse', { receipt: task.receipt });
+  hook('PostToolUse', { receipt: other.receipt });
+  const data = tracker.snapshot();
+  expect(data.sessions.find((s) => s.parentId)).toMatchObject({
+    id: 'root:child',
+    threadId: 'root',
+    parentId: 'root',
+    state: 'idle',
+    name: 'reviewer',
+  });
+  expect(data.runs.find((r) => r.id === task.run_id)?.sessionId).toBe('root:child');
+  expect(data.runs.find((r) => r.id === other.run_id)?.sessionId).toBe('root');
+  expect(data.events.filter((event) => event.sessionId === 'root:child')).toHaveLength(4);
+  expect(JSON.stringify(data)).not.toContain(task.receipt);
+});
+
+it('keeps sibling states and permission requests isolated through delayed hook batches', () => {
+  const now = Date.now();
+  const one = { agentId: 'one', turnId: 'old' };
+  const two = { agentId: 'two', turnId: 'sibling' };
+  const resumed = { ...one, turnId: 'new' };
+  const task = tracker.callTool('register_task', { title: 'Review layout' });
+  hook('UserPromptSubmit', { turnId: 'root-turn' });
+  hook('SubagentStart', one);
+  hook('PermissionRequest', two);
+  hook('SubagentStart', resumed);
+  hook('SubagentStop', one);
+  hook('SubagentStart', { ...two, at: now - 10 });
+  hook('PostToolUse', { ...two, at: now - 10, receipt: task.receipt });
+  const data = tracker.snapshot();
+  expect(data.sessions.find((s) => s.id === 'root')?.state).toBe('running');
+  expect(data.sessions.find((s) => s.id === 'root:one')?.state).toBe('running');
+  expect(data.sessions.find((s) => s.id === 'root:two')?.state).toBe('waiting');
+  expect(data.attention).toMatchObject([{ sessionId: 'root:two', kind: 'permission' }]);
+  expect(data.runs).toMatchObject([{ sessionId: 'root:two' }]);
+});
+
+it('binds delayed receipts without letting an old turn reclaim the session', () => {
+  const task = tracker.callTool('register_task', { title: 'Review' });
+  hook('UserPromptSubmit', { turnId: 'old' });
+  hook('Stop', { turnId: 'old' });
+  hook('UserPromptSubmit', { turnId: 'new' });
+  hook('PostToolUse', { turnId: 'old', receipt: task.receipt });
+  hook('Stop', { turnId: 'new' });
+  hook('PermissionRequest', { turnId: 'old' });
+  hook('UserPromptSubmit', { turnId: 'old' });
+  expect(tracker.snapshot()).toMatchObject({
+    runs: [{ sessionId: 'root' }],
+    sessions: [{ state: 'idle' }],
+    attention: [],
+  });
+});
+
+it('keeps parallel permission requests visible until the matching tool finishes or the turn ends', () => {
+  hook('PermissionRequest', { toolUseId: 'one' });
+  hook('PermissionRequest', { toolUseId: 'two' });
+  const { attention } = tracker.snapshot();
+  expect(attention).toHaveLength(2);
+  expect(attention[0]).not.toHaveProperty('toolUseId');
+  hook('PostToolUse', { toolUseId: 'unrelated' });
+  hook('PostToolUse');
+  expect(tracker.snapshot().attention).toHaveLength(2);
+  hook('PostToolUse', { toolUseId: 'two' });
+  expect(tracker.snapshot()).toMatchObject({
+    sessions: [{ state: 'waiting' }],
+    attention: [{ kind: 'permission' }],
+  });
+  hook('PostToolUse', { toolUseId: 'one' });
+  expect(tracker.snapshot()).toMatchObject({ sessions: [{ state: 'running' }], attention: [] });
+  hook('PermissionRequest');
+  hook('PostToolUse', { toolUseId: 'three' });
+  expect(tracker.snapshot().attention).toHaveLength(1);
+  hook('Stop');
+  expect(tracker.snapshot().attention).toEqual([]);
+});
+
+it('deduplicates hooks and keeps execution independent from stage across late arrivals', () => {
+  vi.useFakeTimers();
+  const task = tracker.callTool('register_task', { title: 'Standalone' });
+  tracker.callTool('update_stage', { run_id: task.run_id, stage: 'planning' });
+  hook('PostToolUse', { receipt: task.receipt, id: 'same' });
+  hook('PostToolUse', { receipt: task.receipt, id: 'same' });
+  expect(tracker.snapshot().events).toHaveLength(3);
+  vi.advanceTimersByTime(900_000);
+  expect(tracker.snapshot().sessions[0].state).toBe('stale');
+  hook('PermissionRequest');
+  expect(tracker.snapshot().attention[0]).toMatchObject({
+    kind: 'permission',
+    taskId: task.task_id,
+  });
+  hook('Stop');
+  hook('PreToolUse', { at: Date.now() - 1 });
+  const data = tracker.snapshot();
+  expect(data.attention).toEqual([]);
+  expect(data.sessions[0].state).toBe('idle');
+  expect(data.runs[0].stage).toBe('planning');
+  hook('UserPromptSubmit');
+  hook('Interrupt');
+  expect(tracker.snapshot().sessions[0].state).toBe('interrupted');
+  hook('SessionEnd');
+  expect(tracker.snapshot().sessions[0].state).toBe('ended');
+});
+
+it('tracks blockers, checklist progress, submit and acceptance on a single run', () => {
+  const { task_id, run_id, receipt } = tracker.callTool('register_task', { title: 'Check' });
+  const { blocker_id } = tracker.callTool('report_blocker', {
+    run_id,
+    kind: 'question',
+    summary: 'Which project?',
+  });
+  hook('PostToolUse', { receipt });
+  expect(tracker.snapshot().attention[0]).toMatchObject({ sessionId: 'root', kind: 'question' });
+  tracker.callTool('resolve_blocker', { run_id, blocker_id });
+  tracker.callTool('update_progress', { run_id, checklist: { completed: 2, total: 3 } });
+  tracker.callTool('update_progress', { run_id, summary: 'Tests pass' });
+  expect(tracker.snapshot().runs[0].checklist).toEqual({ completed: 2, total: 3 });
+  tracker.callTool('complete_task', { run_id, summary: 'Ready' });
+  expect(tracker.snapshot().attention[0]).toMatchObject({ kind: 'review', sessionId: 'root' });
+  tracker.callTool('complete_task', { run_id, summary: 'Done', confirmed: true });
+  expect(tracker.callTool('get_task', { task_id })).toMatchObject({
+    attention: [],
+    runs: [{ stage: 'completed', summary: 'Done' }],
+  });
+});
+
+it('allows links to local previews while rejecting credentials and arbitrary IPs', () => {
+  const { run_id } = tracker.callTool('register_task', { title: 'Preview' });
+  const add = (url: string) =>
+    tracker.callTool('add_deliverable', { run_id, label: 'Preview', url });
+  add('http://127.0.0.1:6006/?path=/story/screens-workspace--dashboard');
+  add('http://localhost:4120');
+  expect(() => add('http://user:password@localhost')).toThrow();
+  expect(() => add('http://192.0.2.1')).toThrow();
+  expect(() => add('file:///etc/hosts')).toThrow();
+  expect(tracker.snapshot().deliverables).toHaveLength(2);
+});
+
+it('rejects invalid input without recording partial writes', () => {
+  const { run_id } = tracker.callTool('register_task', { title: 'Check' });
+  const before = tracker.snapshot();
+  expect(() => tracker.callTool('register_task', { title: 'Bad', jira_key: 'invalid' })).toThrow();
+  expect(() =>
+    tracker.callTool('update_progress', { run_id, checklist: { completed: 4, total: 3 } }),
+  ).toThrow();
+  expect(() => tracker.callTool('update_stage', { run_id, stage: 'completed' })).toThrow();
+  expect(() =>
+    tracker.callTool('add_deliverable', { run_id, label: 'Bad', url: 'javascript:alert()' }),
+  ).toThrow();
+  expect(() =>
+    tracker.callTool('add_deliverable', { run_id, label: 'Bad', url: 'https://u:pw@test.com' }),
+  ).toThrow();
+  expect(() => tracker.callTool('register_task', { title: 'Bad', prompt: 'private' })).toThrow();
+  expect(tracker.snapshot()).toEqual(before);
+});
+
+it('refreshes only linked Jira metadata and clears the cache on site changes', () => {
+  tracker.callTool('register_task', { title: 'Unlinked' });
+  tracker.callTool('register_task', { title: 'Work', jira_key: 'APP-1' });
+  tracker.setJiraSite('https://one.atlassian.net');
+  expect(tracker.pendingJiraKeys()).toEqual(['APP-1']);
+  const issue = {
+    key: 'APP-1',
+    summary: 'Jira title',
+    status: 'Open',
+    priority: 'High',
+    project: 'App',
+    url: 'https://one.atlassian.net/browse/APP-1',
+    updatedAt: Date.now(),
+  };
+  tracker.saveJira('APP-1', issue);
+  tracker.setJiraSite('https://one.atlassian.net');
+  expect(tracker.snapshot().assignments.find((task) => task.jiraKey)).toMatchObject({
+    title: 'Work',
+    jira: issue,
+  });
+  tracker.setJiraSite('https://two.atlassian.net');
+  expect(tracker.snapshot().assignments.every((task) => !task.jira)).toBe(true);
+});
+
+it('expires only event history after 90 days', () => {
+  vi.useFakeTimers();
+  const { run_id } = tracker.callTool('register_task', { title: 'Archive' });
+  tracker.callTool('update_progress', { run_id, summary: 'Saved' });
+  tracker.callTool('add_deliverable', {
+    run_id,
+    label: 'Report',
+    url: 'https://example.com/report',
+  });
+  tracker.close();
+  vi.advanceTimersByTime(91 * 86400000);
+  tracker = openTracker();
+  expect(tracker.snapshot()).toMatchObject({
+    events: [],
+    runs: [{ summary: 'Saved' }],
+    deliverables: [{ title: 'Report' }],
+  });
+});

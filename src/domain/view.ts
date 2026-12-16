@@ -1,0 +1,79 @@
+import type { AgentSession, Assignment, Run, Snapshot, Execution } from './types';
+export type Contribution = Run & { agent?: AgentSession };
+export interface Work extends Assignment {
+  contributions: Contribution[];
+  complete: boolean;
+}
+export const label = (s: string) => s[0].toUpperCase() + s.slice(1).replaceAll('_', ' ');
+export function collect(data: Snapshot): Work[] {
+  const sessions = new Map(data.sessions.map((s) => [s.id, s]));
+  const groups = new Map<string, Contribution[]>();
+  for (const run of data.runs) {
+    const group = groups.get(run.taskId) ?? [];
+    group.push({ ...run, agent: run.sessionId ? sessions.get(run.sessionId) : undefined });
+    groups.set(run.taskId, group);
+  }
+  return data.assignments.map((task) => {
+    const contributions = groups.get(task.id) ?? [];
+    return {
+      ...task,
+      title: task.jira?.summary || task.title,
+      project: task.jira?.project || task.project,
+      contributions,
+      complete: !!contributions.length && contributions.every((r) => r.stage === 'completed'),
+    };
+  });
+}
+export function elapsed(time: number, now: number) {
+  const d = Math.max(0, now - time);
+  if (d < 60000) return 'now';
+  if (d < 3600000) return Math.floor(d / 60000) + 'm';
+  if (d < 86400000) return Math.floor(d / 3600000) + 'h';
+  return Math.floor(d / 86400000) + 'd';
+}
+export const executionStates: Execution[] = [
+  'running',
+  'idle',
+  'waiting',
+  'interrupted',
+  'failed',
+  'stale',
+  'ended',
+  'unknown',
+];
+export const initialFilter = {
+  query: '',
+  stage: 'all',
+  state: 'all',
+  agent: 'all',
+  source: 'all',
+  sort: 'recent',
+};
+export type Filters = typeof initialFilter;
+export function filterWork(items: Work[], f: Filters) {
+  return items
+    .filter(
+      (t) =>
+        (f.source === 'all' || (f.source === 'jira') === !!t.jiraKey) &&
+        [t.title, t.jiraKey, t.project, ...t.contributions.map((r) => r.agent?.name)]
+          .join(' ')
+          .toLowerCase()
+          .includes(f.query.trim().toLowerCase()) &&
+        t.contributions.some(
+          (r) =>
+            (f.stage === 'all' || r.stage === f.stage) &&
+            (f.agent === 'all' || r.sessionId === f.agent) &&
+            (f.state === 'all' || (r.agent?.state ?? 'unknown') === f.state),
+        ),
+    )
+    .sort((a, b) =>
+      f.sort === 'title'
+        ? a.title.localeCompare(b.title)
+        : f.sort === 'oldest'
+          ? a.updatedAt - b.updatedAt
+          : b.updatedAt - a.updatedAt,
+    );
+}
+export function sessionLabel(session: AgentSession) {
+  return session.name + ' · ' + session.id.slice(-6);
+}

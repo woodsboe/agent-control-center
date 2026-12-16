@@ -1,0 +1,278 @@
+.list {
+  container-type: inline-size;
+}
+.filters,
+.runHead,
+.between,
+.who,
+.waiting,
+.review,
+.handoff,
+.identity > span,
+.stage,
+.timeline li {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+.filters {
+  margin-bottom: var(--spacing-md);
+  flex-wrap: wrap;
+}
+.filters > div:first-child {
+  width: min(36%, 254px);
+  margin-inline-end: auto;
+}
+.filters > div:nth-child(2),
+.filters > div:nth-child(3) {
+  width: 132px;
+}
+.filterPanel,
+.stack,
+.details,
+.run,
+.attention,
+.jira {
+  display: grid;
+  gap: var(--spacing-sm);
+  min-width: 0;
+  align-content: start;
+}
+.filterPanel {
+  min-width: 205px;
+}
+.table,
+.run {
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-primary);
+  overflow: clip;
+}
+.table ul,
+.timeline {
+  padding: 0;
+  list-style: none;
+  margin: 0;
+}
+.gridRow {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 112px 152px 46px;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: 68px;
+  padding: var(--spacing-xs) var(--spacing-md) var(--spacing-xs) var(--spacing-xs);
+}
+.table > .gridRow {
+  background: var(--color-bg-sidebar);
+  min-height: 36px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+.task,
+.attention + .attention {
+  border-top: 1px solid var(--color-border-default);
+}
+.task > .gridRow:hover,
+.inlineRun:hover {
+  background: var(--color-bg-subtle);
+}
+.identity > span,
+.time,
+.muted,
+.timeline code,
+.timeline button,
+.between code,
+.details code,
+.runHead code {
+  color: var(--color-text-muted);
+  font: var(--type-code);
+}
+.identity > span {
+  font-family: var(--font-sans);
+  margin-bottom: 3px;
+}
+.identity code {
+  font: var(--type-code);
+}
+.identity:hover strong,
+.timeline button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.identity strong,
+.attention strong,
+.run strong,
+.inlineRun strong {
+  font-weight: 500;
+}
+.identity,
+.who,
+.inlineRun,
+.attention,
+.run,
+.details,
+.timeline li,
+.timeline button {
+  overflow-wrap: anywhere;
+}
+.who,
+.action,
+.run p,
+.jira,
+.timeline svg {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+.who svg,
+.runHead svg,
+.timeline svg {
+  flex: none;
+}
+.stage {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+}
+.inlineRun,
+.run {
+  background: var(--color-bg-sidebar);
+  padding: var(--spacing-md);
+  font-size: 13px;
+}
+.inlineRun {
+  padding: 10px 24px 10px 40px;
+}
+.runHead {
+  flex-wrap: wrap;
+}
+.runHead > span:last-child,
+.inlineRun .runHead > span:nth-last-child(2) {
+  margin-left: auto;
+}
+.action {
+  margin-left: var(--spacing-sm);
+  flex: 1;
+}
+.run p {
+  margin: 0;
+}
+.run [role='progressbar'] {
+  margin-top: var(--spacing-xs);
+}
+.handoff,
+.review,
+.waiting {
+  color: var(--color-accent);
+  font: var(--type-caption);
+  gap: 5px;
+  text-decoration: none;
+  width: fit-content;
+}
+.handoff:hover {
+  text-decoration: underline;
+}
+.between {
+  justify-content: space-between;
+}
+.review {
+  color: var(--color-status-review);
+}
+.waiting {
+  color: var(--color-status-blocked);
+}
+.attention {
+  padding: var(--spacing-sm) 0;
+  gap: 6px;
+}
+.attention :global(button) {
+  padding-inline: 3px;
+}
+.timeline {
+  display: grid;
+  gap: var(--spacing-md);
+}
+.timeline li {
+  font-size: 13px;
+  gap: 10px;
+  align-items: flex-start;
+}
+.timeline li div {
+  flex: 1;
+  min-width: 0;
+}
+.timeline li svg {
+  margin-top: 2px;
+}
+.timeline code,
+.timeline button {
+  display: block;
+  margin-top: 3px;
+}
+.highlight[aria-label] {
+  background: var(--color-bg-accent);
+  color: var(--color-accent);
+}
+.details {
+  gap: var(--spacing-md);
+  padding-top: var(--spacing-md);
+}
+.details h2,
+.details h3 {
+  margin: 0;
+  letter-spacing: -0.03em;
+}
+.details h2 {
+  font-size: 24px;
+  line-height: 1.2;
+}
+.details a {
+  width: fit-content;
+}
+.jira {
+  gap: 4px;
+}
+@container (max-width:670px) {
+  .gridRow {
+    grid-template-columns: 26px minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    gap: 6px;
+    padding: 12px 10px 12px 6px;
+  }
+  .gridRow .who,
+  .table > .gridRow {
+    display: none;
+  }
+  .stage {
+    grid-row: 2;
+    grid-column: 2 / -1;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .time {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .filters > div:first-child {
+    width: 100%;
+  }
+  .filters > div:nth-child(2),
+  .filters > div:nth-child(3) {
+    flex: 1;
+    min-width: 0;
+  }
+  .inlineRun {
+    padding: 12px 16px;
+  }
+  .action {
+    flex-basis: 100%;
+    margin: 0;
+    order: 5;
+  }
+  .task:first-child {
+    border-top: 0;
+  }
+}

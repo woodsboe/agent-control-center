@@ -1,0 +1,32 @@
+import { Meta, Canvas } from '@storybook/addon-docs/blocks';
+import * as Status from '../src/components/ui/Badge.stories';
+
+<Meta title="Introduction" />
+
+# Agent Control Center
+
+A developer should be able to scan the dashboard, spot an agent that needs input, and return to the right conversation. The components in this catalog keep those actions consistent across the app.
+
+## Using the catalog
+
+- **Foundations** documents the colors, typography, spacing and interaction cues shared by every view.
+- **Components** shows the building blocks and their available props. Use the controls to try different values and the toolbar to switch themes.
+- **Patterns** combines those building blocks with example assignments and agent sessions.
+- **Screens** shows how those patterns work together on the dashboard.
+
+Open the **Design** panel on a story to inspect its corresponding frame in the [Agent Control Center Figma file](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=0-1). Access follows the file's existing sharing settings.
+
+## Reading an assignment
+
+An assignment can be in validation while its agent waits for a decision. Show the lifecycle stage and execution status independently. Keep the official Jira status with the issue details.
+
+<Canvas of={Status.Blocked} />
+
+Use a short text label with every status color. Show checklist progress only when a reliable count is available. Link decisions to the original conversation.
+
+## Adding a component
+
+1. Match the Figma component name and variants. Reuse an existing primitive when it already provides the required interaction.
+2. Build the React Aria control with a colocated CSS Module. Import public components from `@/components/ui`.
+3. Add a `.stories.tsx` file with usage guidance, the linked Figma node and representative states. Use synthetic data with no customer details.
+4. Exercise keyboard interaction and focus in a play function. Check both themes and compact widths, then run `pnpm test:stories` and `pnpm build-storybook`.

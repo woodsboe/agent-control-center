@@ -1,0 +1,109 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+import { Badge } from '../src/components/ui/feedback';
+
+<Meta title="Foundations" />
+
+# Foundations
+
+The dashboard and this catalog use the same CSS custom properties from `src/styles/globals.css`. The [Figma foundations](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=3-2) use slashes in variable names. Replace them with hyphens and add the `--` prefix for CSS.
+
+## Color
+
+The same semantic roles apply to both themes. These swatches read directly from the application stylesheet.
+
+<div className="theme-grid">
+  {['light', 'dark'].map((theme) => (
+    <div key={theme} data-theme={theme} className="theme-sample">
+      <strong>{theme === 'light' ? 'Light' : 'Dark'}</strong>
+      {[
+        'bg-primary',
+        'bg-sidebar',
+        'bg-subtle',
+        'bg-selected',
+        'bg-accent',
+        'border-default',
+        'text-primary',
+        'text-secondary',
+        'text-muted',
+        'accent',
+        'status-running',
+        'status-blocked',
+        'status-review',
+        'status-failed',
+      ].map((name) => (
+        <div key={name}>
+          <span style={{ backgroundColor: 'var(--color-' + name + ')' }} />
+          {'--color-' + name}
+        </div>
+      ))}
+    </div>
+  ))}
+</div>
+
+### Status language
+
+<div className="badge-samples">
+  <Badge dot tone="success">
+    Running
+  </Badge>
+  <Badge dot tone="warning">
+    Blocked
+  </Badge>
+  <Badge dot tone="info">
+    In review
+  </Badge>
+  <Badge dot tone="danger">
+    Failed
+  </Badge>
+  <Badge dot>Idle</Badge>
+</div>
+
+Reserve green for active or successful work, amber for a dependency, violet for review and red for failures. Use neutral labels for idle and unknown states. The text must make sense without the dot.
+
+## Typography
+
+Use a complete font shorthand such as `font: var(--type-heading)` to keep size, line height, weight and family together. Geist Sans carries interface text and large metrics. Geist Mono distinguishes issue keys and compact counts.
+
+<div className="type-sample">
+  {[
+    ['title', '26/32', 600, 'Active assignments'],
+    ['heading', '16/22', 600, 'Assignment details'],
+    ['body', '14/20', 400, 'The agent is checking keyboard navigation.'],
+    ['label', '14/20', 500, 'Project settings'],
+    ['small', '12/18', 400, 'Updated 2 minutes ago'],
+    ['caption', '12/18', 500, 'In review'],
+    ['code', '12/18', 400, 'APP-42 · 3/5 · 60%'],
+    ['metric', '24/30', 500, '24'],
+    ['technical', '13/19', 400, 'Running validation'],
+    ['technical-medium', '13/19', 500, 'Open conversation'],
+  ].map(([name, size, weight, text]) => (
+    <div key={name}>
+      <div style={{ font: 'var(--type-' + name + ')' }}>{text}</div>
+      <span style={{ font: 'var(--type-code)', color: 'var(--color-text-secondary)' }}>
+        {'--type-' + name + ' · ' + size + ' px · ' + weight}
+      </span>
+    </div>
+  ))}
+</div>
+
+## Spacing and corners
+
+<div className="spacing-sample">
+  {['xxs', 'xs', 'sm', 'md', 'lg', 'xl'].map((name, i) => (
+    <div key={name}>
+      <span>{'--spacing-' + name}</span>
+      <span style={{ width: 'var(--spacing-' + name + ')' }} />
+      <span>{[4, 8, 12, 16, 24, 32][i]} px</span>
+    </div>
+  ))}
+</div>
+
+| Radius token  | Value | Use                               |
+| ------------- | ----- | --------------------------------- |
+| `--radius-sm` | 6 px  | Buttons, inputs and status badges |
+| `--radius-md` | 8 px  | Tables, menus and popovers        |
+| `--radius-lg` | 12 px | Dialogs and large panels          |
+
+## Interaction
+
+Use Tab to enter a control group, arrow keys to navigate within it, and Escape to dismiss an overlay. Return focus to the trigger. Keep focus rings visible on both backgrounds. Respect reduced motion and provide a text equivalent for each icon-only action.

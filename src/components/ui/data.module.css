@@ -1,0 +1,92 @@
+.viewport {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+}
+
+.table {
+  width: 100%;
+  border-spacing: 0;
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font: var(--type-technical);
+  text-align: start;
+}
+
+.table :is(th, td) {
+  text-align: start;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-bottom: 1px solid var(--color-border-default);
+}
+
+.table th {
+  padding-block: 9px;
+  font: var(--type-caption);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-subtle);
+  white-space: nowrap;
+}
+
+.table :is(th[data-allows-sorting], tr[data-allows-actions]) {
+  cursor: pointer;
+}
+
+.table th[data-allows-sorting][data-hovered] {
+  color: var(--color-text-primary);
+}
+
+.table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.table tbody tr:is(:hover, [data-hovered]) {
+  background: var(--color-bg-subtle);
+}
+
+.table tbody tr[data-selected] {
+  background: var(--color-bg-selected);
+}
+
+.table [data-focus-visible],
+.tab[data-focus-visible],
+.panel[data-focus-visible] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.tabs {
+  display: flex;
+  gap: var(--spacing-md);
+  border-bottom: 1px solid var(--color-border-default);
+  overflow-x: auto;
+}
+
+.tab {
+  color: var(--color-text-secondary);
+  font: var(--type-technical-medium);
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  gap: var(--spacing-xs);
+  padding: 10px 2px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+
+.tab:is([data-hovered], [data-selected]) {
+  color: var(--color-text-primary);
+}
+
+.tab[data-selected] {
+  border-bottom-color: var(--color-accent);
+}
+
+.tab[data-disabled] {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.panel {
+  padding-block-start: var(--spacing-md);
+}

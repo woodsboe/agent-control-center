@@ -1,0 +1,157 @@
+import { randomUUID } from 'node:crypto';
+import {
+  appendFileSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getTrackingStatus, hookEvents } from '../packages/codex-hooks/config';
+import { parseHook } from '../packages/codex-hooks/event';
+import { applyChanges, planChanges } from '../packages/codex-hooks/installer';
+
+describe('opt-in Codex integration', () => {
+  let home: string;
+  const path = (file: string) => join(home, file);
+  const read = (file: string) => readFileSync(path(file), 'utf8');
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'acc-config-'));
+    vi.stubEnv('CODEX_HOME', home);
+    vi.stubEnv('ACC_DATA_DIR', path('data'));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it('merges with existing hooks and MCP servers and removes only managed entries', () => {
+    const existing = { hooks: [{ type: 'command', command: 'gitkraken some-hook' }] };
+    const original = {
+      description: 'Existing',
+      hooks: { Stop: [existing], PreCompact: [existing] },
+    };
+    const toml =
+      '# retained comment\n[mcp_servers.gitkraken]\ncommand = "gk"\n[features]\nhooks = false\n';
+    writeFileSync(path('hooks.json'), JSON.stringify(original));
+    writeFileSync(path('config.toml'), toml);
+    writeFileSync(path('AGENTS.md'), 'Local guidance.');
+    const backup = applyChanges(planChanges(true))!;
+    expect(readFileSync(join(backup, 'config.toml'), 'utf8')).toBe(toml);
+    expect(statSync(join(backup, 'config.toml')).mode & 0o077).toBe(0);
+    expect(planChanges(true)).toEqual([]);
+    expect(getTrackingStatus()).toEqual({
+      hooksInstalled: true,
+      hooksEnabled: false,
+      instructionsInstalled: true,
+      mcpInstalled: true,
+    });
+    const hooks = JSON.parse(read('hooks.json')).hooks;
+    expect(hooks.Stop[0]).toEqual(existing);
+    for (const event of hookEvents)
+      expect(hooks[event].at(-1).hooks[0]).toMatchObject({
+        async: event !== 'SessionEnd',
+        timeout: 3,
+      });
+    appendFileSync(path('AGENTS.md'), '\nLater guidance.');
+    appendFileSync(path('config.toml'), '\n# updated after install');
+    expect(planChanges(true)).toEqual([]);
+    applyChanges(planChanges(false));
+    expect(JSON.parse(read('hooks.json'))).toEqual(original);
+    expect(read('config.toml')).toBe(toml + '\n# updated after install');
+    expect(read('AGENTS.md')).toBe('Local guidance.\nLater guidance.');
+    expect(planChanges(false)).toEqual([]);
+  });
+
+  it('honors a nonempty AGENTS.override.md and leaves tracking disabled before install', () => {
+    writeFileSync(path('AGENTS.override.md'), 'Existing override');
+    expect(getTrackingStatus().hooksInstalled).toBe(false);
+    const changes = planChanges(true);
+    expect(readdirSync(home)).toEqual(['AGENTS.override.md']);
+    applyChanges(changes);
+    expect(read('AGENTS.override.md')).toContain('register_task');
+    applyChanges(planChanges(false));
+    expect(read('AGENTS.override.md')).toBe('Existing override');
+  });
+
+  it('refuses malformed config and collisions before writing anything', () => {
+    for (const text of [
+      'oops = [',
+      '[mcp_servers.agent_control_center]\ncommand = "custom"',
+      '# BEGIN Agent Control Center',
+    ]) {
+      writeFileSync(path('config.toml'), text);
+      expect(() => planChanges(true)).toThrow();
+      expect(readdirSync(home)).toEqual(['config.toml']);
+    }
+    writeFileSync(path('hooks.json'), '{');
+    expect(() => planChanges(true)).toThrow('hooks.json');
+  });
+
+  it('restores previous changes if concurrent edits prevent installation', () => {
+    const before = '{"hooks":{}}';
+    writeFileSync(path('hooks.json'), before);
+    const changes = planChanges(true);
+    writeFileSync(path('config.toml'), '# edited');
+    expect(() => applyChanges(changes)).toThrow('configuration changed');
+    expect(read('hooks.json')).toBe(before);
+    expect(read('config.toml')).toBe('# edited');
+  });
+});
+
+describe('privacy boundary', () => {
+  const receipt = randomUUID();
+  const event = {
+    hook_event_name: 'PostToolUse',
+    session_id: 'session',
+    turn_id: 'turn',
+    tool_use_id: 'tool',
+    agent_id: 'child',
+    agent_type: 'worker',
+    cwd: '/private/secret/project',
+    tool_name: 'mcp__agent_control_center__register_task',
+    tool_response: { structuredContent: { receipt, extra: 'secret' } },
+    prompt: 'secret',
+    tool_input: { command: 'secret' },
+    transcript_path: 'secret',
+    last_assistant_message: 'secret',
+  };
+  it('only carries metadata and a single receipt, with stable tool event IDs', () => {
+    const parsed = parseHook(event);
+    expect(parsed).toMatchObject({
+      receipt,
+      sessionId: 'session',
+      agentId: 'child',
+      cwd: 'project',
+    });
+    expect(JSON.stringify(parsed)).not.toContain('secret');
+    expect(parseHook(event)?.id).toBe(parsed?.id);
+    const tool_response = { content: [{ type: 'text', text: JSON.stringify({ receipt }) }] };
+    expect(parseHook({ ...event, tool_response })?.receipt).toBe(receipt);
+  });
+  it('ignores malformed events, untrusted results, failed calls and missing subagent IDs', () => {
+    expect(parseHook({})).toBeUndefined();
+    expect(
+      parseHook({ ...event, hook_event_name: 'SessionStart', source: 'compact' }),
+    ).toBeUndefined();
+    expect(parseHook({ ...event, hook_event_name: 'Unexpected' })).toBeUndefined();
+    expect(
+      parseHook({ ...event, hook_event_name: 'SubagentStart', agent_id: null }),
+    ).toBeUndefined();
+    expect(
+      parseHook({ ...event, tool_name: 'mcp__other__register_task' })?.receipt,
+    ).toBeUndefined();
+    expect(
+      parseHook({ ...event, tool_response: { ...event.tool_response, isError: true } })?.receipt,
+    ).toBeUndefined();
+    expect(parseHook({ ...event, hook_event_name: 'PreToolUse' })?.receipt).toBeUndefined();
+    expect(
+      parseHook({ ...event, tool_response: { structuredContent: { receipt: 'secret' } } })?.receipt,
+    ).toBeUndefined();
+  });
+});
