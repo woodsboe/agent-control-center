@@ -7,6 +7,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { parse } from 'smol-toml';
 import { expect, it } from 'vitest';
 import { openTracker, toolSchemas } from '../packages/tracker';
+import { codexDraft } from '../src/domain/codex-draft';
+import { example } from '../src/design/example';
 
 it('runs the installed CLI, MCP server and hooks in an isolated Codex home without a dashboard', async () => {
   const temp = mkdtempSync(join(tmpdir(), "acc agent's work-"));
@@ -52,14 +54,23 @@ it('runs the installed CLI, MCP server and hooks in an isolated Codex home witho
     );
     const tools = await client.listTools();
     expect(tools.tools.map((tool) => tool.name).sort()).toEqual(Object.keys(toolSchemas).sort());
+    const local = openTracker(data);
+    const sample = example();
+    const { assignment } = local.importJiraIssue(sample.jira.site!, sample.assignments[0].jira!);
+    const draft = codexDraft(assignment)!;
+    expect(local.snapshot().runs).toEqual([]);
+    local.close();
+    // Exercise the exact registration in the draft through the installed MCP server and hook.
+    const prompt = new URL(draft.href).searchParams.get('prompt')!;
+    const args = JSON.parse(prompt.match(/register_task.*?(\{.*\})/)![1]);
     const registration = await client.callTool({
       name: 'register_task',
-      arguments: { title: 'Review checkout', jira_key: 'SHOP-123' },
+      arguments: args,
     });
     expect(registration.isError).toBeFalsy();
     expect(registration.structuredContent).toMatchObject({
       run_id: expect.any(String),
-      task_id: expect.any(String),
+      task_id: assignment.id,
       receipt: expect.any(String),
     });
     hook('PostToolUse', {
@@ -96,8 +107,9 @@ it('runs the installed CLI, MCP server and hooks in an isolated Codex home witho
       expect(tracker.snapshot()).toMatchObject({ sessions: [{ state: 'running' }], attention: [] });
       hook('Stop');
       const snapshot = tracker.snapshot();
+      expect(snapshot.assignments).toHaveLength(1);
       expect(snapshot.runs).toMatchObject([
-        { id: run_id, sessionId: 'codex-session', stage: 'reviewing' },
+        { id: run_id, taskId: assignment.id, sessionId: 'codex-session', stage: 'reviewing' },
       ]);
       expect(snapshot.sessions).toMatchObject([{ state: 'idle', project: 'workspace' }]);
       expect(JSON.stringify(snapshot)).not.toContain('hidden-value');

@@ -31,6 +31,7 @@ import {
   type Filters,
 } from '@/domain/view';
 import { ActivityTimeline, AgentRun, AttentionQueue, StatusIndicator, TimeAgo } from './activity';
+import { StartInCodex } from './start-in-codex';
 import s from './patterns.module.css';
 
 type FilterProps = { value: Filters; onChange: (f: Filters) => void; agents: AgentSession[] };
@@ -122,6 +123,9 @@ export function AssignmentRow({
   const [expanded, setExpanded] = useState(defaultExpanded);
   const runs = task.contributions;
   const main = runs.find((r) => r.stage !== 'completed') ?? runs[0];
+  const canStart =
+    task.jiraKey &&
+    (!main || (runs.length === 1 && !main.sessionId && main.stage === 'registered'));
   const Chevron = expanded ? ChevronDown : ChevronRight;
   const name = runs.length > 1 ? runs.length + ' agents' : (main?.agent?.name ?? 'Unassigned');
   return (
@@ -145,15 +149,19 @@ export function AssignmentRow({
           </span>
           <strong>{task.title}</strong>
         </Button>
-        {main ? (
+        {main || canStart ? (
           <>
             <span className={s.who}>
               <Bot size={15} />
               {name}
             </span>
             <span className={s.stage}>
-              {label(main.stage)}
-              <StatusIndicator state={main.agent?.state ?? 'unknown'} />
+              {main && label(main.stage)}
+              {canStart ? (
+                <StartInCodex task={task} compact />
+              ) : (
+                <StatusIndicator state={main.agent?.state ?? 'unknown'} />
+              )}
             </span>
           </>
         ) : (
@@ -281,6 +289,7 @@ export function AssignmentDetails({
             </span>
           </div>
         )}
+        {task.jiraKey && <StartInCodex task={task} />}
         <Tabs
           label="Assignment information"
           items={[
@@ -295,12 +304,8 @@ export function AssignmentDetails({
                       title="No agent runs yet"
                       icon={<Bot size={20} />}
                       description={
-                        task.jiraKey && (
-                          <>
-                            Ask Codex to register this work with the Jira key{' '}
-                            <code>{task.jiraKey}</code>.
-                          </>
-                        )
+                        task.jiraKey &&
+                        'The conversation appears here when Codex registers this assignment.'
                       }
                     />
                   )}

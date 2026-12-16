@@ -3,9 +3,11 @@
 import type { ReactElement, ReactNode, Ref } from 'react';
 import {
   Button as AriaButton,
+  Link as AriaLink,
   Tooltip as AriaTooltip,
   TooltipTrigger,
   type ButtonProps as AriaButtonProps,
+  type LinkProps as AriaLinkProps,
 } from 'react-aria-components';
 import styles from './actions.module.css';
 
@@ -31,6 +33,17 @@ export function Button({
       className={[variant === 'plain' ? styles.plain : styles.button, className].join(' ')}
     />
   );
+}
+
+export interface LinkButtonProps extends Omit<AriaLinkProps, 'className'> {
+  href: string;
+  variant?: 'primary' | 'secondary' | 'ghost';
+  size?: ButtonProps['size'];
+}
+
+/** Use for a prominent destination, including links that open another app. */
+export function LinkButton({ variant = 'primary', size = 'md', ...props }: LinkButtonProps) {
+  return <AriaLink {...props} className={styles.button} data-variant={variant} data-size={size} />;
 }
 
 export interface TooltipProps {

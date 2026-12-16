@@ -14,6 +14,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   font: var(--type-technical-medium);
+  text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
   transition:
