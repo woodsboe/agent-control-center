@@ -51,7 +51,7 @@ export const AssignmentRow: Story = {
 };
 export const OneAgentWithUnassignedRegistration: Story = {
   parameters: pattern(
-    'AssignmentRow',
+    'OneAgentWithUnassignedRegistration',
     'The row names the linked agent. Expand it to see every run, including registrations without a conversation.',
   ),
   render: () => {

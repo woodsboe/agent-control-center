@@ -91,10 +91,14 @@ export const Dark: Story = {
   globals: { theme: 'dark' },
   parameters: { design: figmaDesign('Overview · Dark') },
 };
-export const Assignments: Story = { args: { initialView: 'Assignments' } };
+export const Assignments: Story = {
+  args: { initialView: 'Assignments' },
+  parameters: { design: figmaDesign('Assignments · Light') },
+};
 export const AddJiraIssue: Story = {
   args: { initialView: 'Assignments' },
   parameters: {
+    design: figmaDesign('Assignments · Add Jira issue'),
     docs: {
       description: {
         story:

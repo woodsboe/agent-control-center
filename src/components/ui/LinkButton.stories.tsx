@@ -1,11 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { expect } from 'storybook/test';
 import { ArrowUpRight } from 'lucide-react';
+import { figmaDesign } from '@/design/figma';
 import { LinkButton } from './actions';
 
 const meta = {
   title: 'Components/LinkButton',
   component: LinkButton,
+  parameters: { design: figmaDesign('LinkButton') },
   args: {
     href: '#assignment',
     children: (
@@ -26,4 +28,7 @@ export const Primary: Story = {
     await expect(link).toHaveFocus();
   },
 };
-export const Compact: Story = { args: { size: 'sm', variant: 'secondary' } };
+export const Compact: Story = {
+  args: { size: 'sm', variant: 'secondary' },
+  parameters: { design: figmaDesign('LinkButtonCompact') },
+};

@@ -4,12 +4,14 @@ import { expect, fn, screen, waitFor } from 'storybook/test';
 import { AddJiraIssueDialog } from '@/components/patterns/add-jira-issue';
 import { Button } from '@/components/ui';
 import { example } from '@/design/example';
+import { figmaDesign } from '@/design/figma';
 
 const data = example();
 const meta = {
   title: 'Patterns/Add Jira issue',
   component: AddJiraIssueDialog,
   parameters: {
+    design: figmaDesign('AddJiraIssue'),
     docs: {
       description: {
         component:
@@ -57,6 +59,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Input: Story = {
+  parameters: { design: figmaDesign('AddJiraIssueInput') },
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole('button', { name: 'Add Jira issue' }));
     await expect(await screen.findByRole('textbox')).toHaveFocus();
@@ -65,6 +68,7 @@ export const Input: Story = {
 };
 
 export const AlreadyAdded: Story = {
+  parameters: { design: figmaDesign('AddJiraIssueAlreadyAdded') },
   play: async ({ canvas, userEvent, args }) => {
     await userEvent.click(canvas.getByRole('button'));
     await userEvent.type(await screen.findByRole('textbox'), 'mon-142');
@@ -76,6 +80,7 @@ export const AlreadyAdded: Story = {
 };
 
 export const Validation: Story = {
+  parameters: { design: figmaDesign('AddJiraIssueInvalid') },
   play: async ({ canvas, userEvent, args }) => {
     const trigger = canvas.getByRole('button');
     await userEvent.click(trigger);
@@ -98,6 +103,7 @@ export const Validation: Story = {
 };
 
 export const NotConnected: Story = {
+  parameters: { design: figmaDesign('AddJiraIssueDisconnected') },
   args: { site: undefined },
   play: async ({ canvas, userEvent, args }) => {
     await userEvent.click(canvas.getByRole('button'));
