@@ -32,13 +32,24 @@ const issueShape = z.object({
     assignee: z.object({ displayName: z.string() }).nullish(),
   }),
 });
-class SyncError extends Error {
+export class SyncError extends Error {
   constructor(
     message: string,
     readonly retryAt = 0,
   ) {
     super(message);
   }
+}
+
+export async function readJiraToken(cfg: JiraConfig) {
+  const { stdout } = await promisify(execFile)(
+    '/usr/bin/security',
+    ['find-generic-password', '-s', service(cfg.cloudId), '-a', cfg.email, '-w'],
+    { timeout: 15000 },
+  );
+  const token = stdout.trim();
+  if (!token) throw new Error('Empty Jira token in Keychain.');
+  return token;
 }
 
 export async function fetchIssue(cfg: JiraConfig, key: string, token: string): Promise<JiraIssue> {
@@ -120,13 +131,7 @@ async function sync(force: boolean) {
     status.lastAttempt = Date.now();
     status.refreshing = true;
     if (full) delete status.error;
-    const { stdout } = await promisify(execFile)(
-      '/usr/bin/security',
-      ['find-generic-password', '-s', service(cfg.cloudId), '-a', cfg.email, '-w'],
-      { timeout: 15000 },
-    );
-    const token = stdout.trim();
-    if (!token) throw new Error();
+    const token = await readJiraToken(cfg);
     for (const key of keys) {
       try {
         tracker.saveJira(key, await fetchIssue(cfg, key, token));

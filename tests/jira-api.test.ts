@@ -7,7 +7,8 @@ import { openTracker, type Tracker } from '../packages/tracker';
 // No process can contact Keychain. Reproduce the result of promisify(execFile)
 // and exercise real SQLite and route handlers against an isolated workspace.
 const keychain = vi.hoisted(() => vi.fn());
-vi.mock('node:child_process', () => ({ execFile: keychain }));
+const save = vi.hoisted(() => vi.fn());
+vi.mock('node:child_process', () => ({ execFile: keychain, spawnSync: save }));
 
 const cfg = {
   site: 'https://example.atlassian.net',
@@ -49,6 +50,7 @@ beforeEach(() => {
   vi.stubEnv('ACC_DATA_DIR', dir);
   vi.stubEnv('CODEX_HOME', join(dir, 'codex'));
   vi.stubGlobal('fetch', transport.mockReset());
+  save.mockReset().mockReturnValue({ status: 0 });
   keychain.mockReset().mockImplementation((_command, _args, _options, callback) => {
     callback(null, { stdout: fakeToken + '\n', stderr: '' });
   });
@@ -64,6 +66,103 @@ afterEach(() => {
 });
 
 describe('read-only Jira sync', () => {
+  it('checks long tokens before saving them through stdin and verifies the Keychain round trip', async () => {
+    const { connectJira } = await import('../scripts/jira-connection');
+    const token = 'example+'.repeat(32) + '/=';
+    transport.mockResolvedValueOnce(issue());
+    keychain.mockImplementationOnce((_command, _args, _options, callback) => {
+      callback(null, { stdout: token + '\n' });
+    });
+    await expect(connectJira(cfg, token, 'WEB-1')).resolves.toMatchObject({ key: 'WEB-1' });
+    expect(transport).toHaveBeenCalledBefore(save);
+    expect(save).toHaveBeenCalledBefore(keychain);
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      '/usr/bin/security',
+      ['-i'],
+      expect.objectContaining({
+        input: `add-generic-password -U -s agent-control-center.jira.${cfg.cloudId} -a "${cfg.email}" -X ${Buffer.from(token).toString('hex')}\n`,
+        stdio: ['pipe', 'ignore', 'ignore'],
+      }),
+    );
+  });
+
+  it('preserves existing credentials on rejected input and detects truncated Keychain writes', async () => {
+    const { connectJira } = await import('../scripts/jira-connection');
+    const token = fakeToken.repeat(24);
+    await expect(connectJira(cfg, 'a'.repeat(2048))).rejects.toThrow(/too long/);
+    await expect(connectJira(cfg, 'a\nb')).rejects.toThrow(/full Jira API token/);
+    expect(transport).not.toHaveBeenCalled();
+    transport.mockResolvedValueOnce(new Response(token, { status: 401 }));
+    await expect(connectJira(cfg, token, 'WEB-1')).rejects.toThrow(
+      /^Check Jira credentials and issue access\.$/,
+    );
+    expect(save).not.toHaveBeenCalled();
+    keychain.mockImplementationOnce((_command, _args, _options, callback) => {
+      callback(null, { stdout: token.slice(0, 128) + '\n' });
+    });
+    await expect(connectJira(cfg, token)).rejects.toThrow(/Could not save the full token/);
+  });
+
+  it('discovers the tenant from a browse link and verifies a single issue without creating an assignment', async () => {
+    const { discoverIssue, checkIssue } = await import('../scripts/jira-connection');
+    transport
+      .mockResolvedValueOnce(Response.json({ cloudId: cfg.cloudId }))
+      .mockResolvedValueOnce(issue());
+    const target = await discoverIssue(cfg.site + '/browse/web-1?source=copy#note');
+    expect(target).toEqual({ site: cfg.site, key: 'WEB-1', cloudId: cfg.cloudId });
+    const [url, discovery] = transport.mock.calls[0];
+    expect(url).toBe(cfg.site + '/_edge/tenant_info');
+    expect(discovery?.redirect).toBe('error');
+    expect(discovery?.headers).toBeUndefined();
+    expect(keychain).not.toHaveBeenCalled();
+    const result = await checkIssue(cfg, target.key);
+    expect(result).toMatchObject({ key: 'WEB-1', status: 'Open' });
+    expect(transport).toHaveBeenCalledTimes(2);
+    const [endpoint, request] = transport.mock.calls[1];
+    expect(new URL(String(endpoint)).pathname).toBe(
+      '/ex/jira/' + cfg.cloudId + '/rest/api/3/issue/WEB-1',
+    );
+    expect(request?.method ?? 'GET').toBe('GET');
+    expect(tracker.pendingJiraKeys()).toEqual([]);
+  });
+
+  it('rejects unsafe browse links and invalid tenant responses before requesting credentials', async () => {
+    const { discoverIssue } = await import('../scripts/jira-connection');
+    for (const bad of [
+      'https://example.atlassian.net.evil.com/browse/WEB-1',
+      'https://name@example.atlassian.net/browse/WEB-1',
+      'http://example.atlassian.net/browse/WEB-1',
+      cfg.site + '/browse/WEB-1/path',
+      'not a URL',
+    ]) {
+      await expect(discoverIssue(bad)).rejects.toThrow(/issue link/);
+    }
+    expect(transport).not.toHaveBeenCalled();
+    transport.mockResolvedValueOnce(Response.json({ cloudId: 'invalid' }));
+    await expect(discoverIssue(cfg.site + '/browse/WEB-1')).rejects.toThrow(/Cloud ID/);
+    expect(keychain).not.toHaveBeenCalled();
+  });
+
+  it('reports setup failures without exposing a credential or response body', async () => {
+    const { checkIssue } = await import('../scripts/jira-connection');
+    keychain.mockImplementationOnce((_command, _args, _options, callback) =>
+      callback(new Error(fakeToken)),
+    );
+    await expect(checkIssue(cfg, 'WEB-1')).rejects.toThrow(
+      /^Could not read the Jira token from Keychain\.$/,
+    );
+    expect(transport).not.toHaveBeenCalled();
+    transport
+      .mockResolvedValueOnce(new Response(fakeToken, { status: 403 }))
+      .mockRejectedValueOnce(new Error(fakeToken));
+    await expect(checkIssue(cfg, 'WEB-1')).rejects.toThrow(
+      /^Check Jira credentials and issue access\.$/,
+    );
+    await expect(checkIssue(cfg, 'WEB-1')).rejects.toThrow(
+      /^Could not read the issue from Jira Cloud\. Check your connection\.$/,
+    );
+  });
+
   it('only reads linked issues, joins concurrent refreshes and respects the five minute cache', async () => {
     configure();
     const jira = await import('../src/server/jira');

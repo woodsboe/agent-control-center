@@ -27,7 +27,16 @@ Open the [editable Figma dashboard](https://www.figma.com/design/cROO6M74KCCcDe5
 
 ## Read-only Jira Cloud
 
-Run `pnpm jira setup` from an interactive macOS terminal. Enter your HTTPS atlassian.net site, Atlassian email and the cloud ID from your site's `/_edge/tenant_info` page. Enter a [scoped token](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/) with Jira issue read access at the macOS Keychain prompt. Never paste tokens into agent messages, tracked files or command arguments.
+Create a [scoped API token](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/) for Jira with only [`read:jira-work`](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/#api-rest-api-3-issue-issueidorkey-get). In an interactive macOS terminal, use the browse URL of an issue you can view.
+
+```sh
+pnpm jira setup https://example.atlassian.net/browse/APP-123
+pnpm jira check APP-123
+```
+
+Setup discovers the Cloud ID and asks for your Atlassian email. Paste the full token once at the hidden prompt. Never paste tokens into agent messages, tracked files or command arguments. Setup reads the issue before replacing a token, then checks that macOS Keychain stored the complete token before saving the connection settings. The optional `check` command repeats the read using the saved settings. Neither command creates an assignment or changes Jira.
+
+For manual setup, run `pnpm jira setup` without a URL. Enter the HTTPS atlassian.net site, your email and the [Cloud ID](https://support.atlassian.com/jira/kb/retrieve-my-atlassian-sites-cloud-id/). Use `pnpm jira check` with an issue key to verify access.
 
 The dashboard requests only linked issue keys from the configured Cloud site. Open Settings to refresh manually. While connected, new keys are picked up within five seconds and previously seen keys are rechecked every five minutes. Failed updates retain cached details. To rotate the token, repeat setup. To disconnect, stop the server, remove the local jira.json and remove the matching agent-control-center.jira item from Keychain Access. Remove the local database separately if cached records must also be erased.
 
