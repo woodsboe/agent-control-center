@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
+  Badge,
   Button,
   IconButton,
   SearchField,
@@ -128,6 +129,9 @@ export function AssignmentRow({
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const { contributions: runs, primaryRun: main, agentCount } = task;
+  const jiraKey = task.jira?.key ?? task.jiraKey;
+  const jiraStatus = task.jira?.status;
+  const candidate = jiraStatus === 'Release Candidate';
   const canStart =
     !task.complete &&
     task.jiraKey &&
@@ -149,9 +153,18 @@ export function AssignmentRow({
         )}
         <Button variant="plain" className={s.identity} onPress={() => open(task.id)}>
           <span>
-            <code>{task.jira?.key ?? task.jiraKey ?? 'Standalone'}</code>
+            <code>{jiraKey ?? 'Standalone'}</code>
             <span>·</span>
             {task.project}
+            {jiraKey && (
+              <Badge
+                className={s.jiraStatus}
+                tone={candidate ? 'accent' : 'neutral'}
+                dot={candidate}
+              >
+                Jira · {jiraStatus || 'Not synced'}
+              </Badge>
+            )}
             {task.git && (
               <span>
                 · {repositoryCount(task.git.repositories)}

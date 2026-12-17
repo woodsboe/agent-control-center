@@ -1,6 +1,56 @@
 import { expect, test } from '@playwright/test';
 import { example } from '../../src/design/example';
 
+test('distinguish Jira release candidates from production evidence on assignment rows', async ({
+  page,
+}, testInfo) => {
+  const sample = example(Date.now());
+  const [, candidate, active, , completed, other] = sample.assignments;
+  candidate.jira!.status = 'Release Candidate';
+  candidate.git = { repositories: 1, worktrees: 0 };
+  candidate.production = { status: 'staging', live: 0, total: 1, checkedAt: Date.now() };
+  active.jira!.status = 'I gang';
+  other.jira!.status = 'Ready for production';
+  completed.jira!.status = 'Release Candidate';
+  completed.git = { repositories: 1, worktrees: 0 };
+  completed.production = { status: 'live', live: 1, total: 1, checkedAt: Date.now() };
+  for (const run of sample.runs) if (run.taskId === completed.id) run.stage = 'completed';
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(sample) + '\n\n',
+    }),
+  );
+  await page.goto('/');
+  const row = (key: string) => page.getByRole('button', { name: new RegExp('^' + key + ' · ') });
+  const status = 'Jira · Release Candidate';
+  const staging = row('VER-218');
+  await expect(staging.getByText(status)).toHaveAttribute('data-tone', 'accent');
+  await expect(staging).toContainText('Production · Staging');
+  await expect(row('MON-157').getByText('Jira · I gang')).toHaveAttribute('data-tone', 'neutral');
+  await expect(row('MON-163').getByText('Jira · Ready for production')).toHaveAttribute(
+    'data-tone',
+    'neutral',
+  );
+  await expect(row('VER-204')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Assignments', exact: true }).click();
+  await expect(row('VER-204').getByText(status)).toBeVisible();
+  await expect(row('VER-204')).toContainText('Production · Live');
+  await page.getByRole('searchbox').fill('release candidate');
+  await expect(page.getByText(status)).toHaveCount(2);
+  await expect(row('MON-157')).toHaveCount(0);
+  const list = page.getByRole('list').filter({ has: staging });
+  await list.screenshot({ path: testInfo.outputPath('jira-status.png') });
+  await page.getByRole('button', { name: 'Use dark mode' }).click();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(staging.getByText(status)).toBeVisible();
+  await expect(staging.getByText(/Production · Staging/)).toBeVisible();
+  expect(await list.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await list.screenshot({ path: testInfo.outputPath('jira-status-compact.png') });
+  await staging.getByText(status).click();
+  await expect(page.getByRole('dialog').getByRole('link', { name: status })).toBeVisible();
+});
+
 test('add a Jira issue with Enter, reopen it by key and keep one local assignment', async ({
   page,
 }) => {

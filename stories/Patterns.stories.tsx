@@ -50,6 +50,61 @@ export const AssignmentRow: Story = {
     await expect(canvas.queryByText('Running keyboard navigation tests')).not.toBeInTheDocument();
   },
 };
+function JiraRows({ width }: { width: number }) {
+  const sample = example();
+  const [, staging, active, standalone, deployed, unsynced] = sample.assignments;
+  for (const [item, status] of [
+    [staging, 'staging'],
+    [deployed, 'deployed'],
+  ] as const) {
+    item.jira!.status = 'Release Candidate';
+    item.git = { repositories: 1, worktrees: 0 };
+    item.production = { status, live: 0, total: 1, checkedAt: referenceTime };
+  }
+  active.jira!.status = 'I gang';
+  unsynced.jira = undefined;
+  sample.assignments = [staging, active, standalone, deployed, unsynced];
+  return (
+    <ul style={{ containerType: 'inline-size', maxWidth: width, listStyle: 'none', padding: 0 }}>
+      {collect(sample).map((item) => (
+        <Assignment key={item.id} task={item} open={open} now={referenceTime} />
+      ))}
+    </ul>
+  );
+}
+
+export const JiraStatus: Story = {
+  parameters: pattern(
+    'JiraStatus',
+    'Only Release Candidate is highlighted. Jira workflow, agent stage and production evidence are independent. Press Enter on the assignment to open its details.',
+  ),
+  render: () => <JiraRows width={1080} />,
+  play: async ({ canvas }) => {
+    const candidates = canvas.getAllByText('Jira · Release Candidate');
+    await expect(candidates).toHaveLength(2);
+    for (const badge of candidates) await expect(badge).toHaveAttribute('data-tone', 'accent');
+    await expect(canvas.getByText('Jira · I gang')).toHaveAttribute('data-tone', 'neutral');
+    await expect(canvas.getByText('Jira · Not synced')).toHaveAttribute('data-tone', 'neutral');
+    await expect(canvas.getByRole('button', { name: /Standalone/ })).not.toHaveTextContent('Jira');
+    await expect(canvas.getByText(/Production · Staging/)).toBeVisible();
+    await expect(canvas.getByText(/Production · Deployed/)).toBeVisible();
+  },
+};
+
+export const JiraStatusCompact: Story = {
+  parameters: pattern(
+    'JiraStatusCompact',
+    'Jira status wraps with the issue metadata on narrow screens. The badge is part of the assignment button and adds no tab stop.',
+  ),
+  render: () => <JiraRows width={358} />,
+  play: async ({ canvas }) => {
+    for (const row of canvas.getAllByRole('listitem')) {
+      await expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
+    }
+    await expect(canvas.getAllByText('Jira · Release Candidate')[0]).toBeVisible();
+  },
+};
+
 export const OneAgentWithUnassignedRegistration: Story = {
   parameters: pattern(
     'OneAgentWithUnassignedRegistration',

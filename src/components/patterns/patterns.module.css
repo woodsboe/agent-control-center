@@ -98,6 +98,10 @@
 .identity {
   grid-column: 2;
 }
+.identity .jiraStatus {
+  max-width: 100%;
+  white-space: normal;
+}
 .noAgent {
   grid-column: 3 / span 2;
 }

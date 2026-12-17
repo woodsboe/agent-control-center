@@ -65,7 +65,14 @@ export function filterWork(items: Work[], f: Filters) {
     .filter(
       (t) =>
         (f.source === 'all' || (f.source === 'jira') === !!t.jiraKey) &&
-        [t.title, t.jiraKey, t.project, ...t.contributions.map((r) => r.agent?.name), t.jira?.key]
+        [
+          t.title,
+          t.jiraKey,
+          t.project,
+          ...t.contributions.map((r) => r.agent?.name),
+          t.jira?.key,
+          t.jira?.status,
+        ]
           .join(' ')
           .toLowerCase()
           .includes(f.query.trim().toLowerCase()) &&

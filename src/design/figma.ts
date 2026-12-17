@@ -21,6 +21,8 @@ const nodes: Record<string, string> = {
   Navigation: '6:47',
   AssignmentRow: '6:294',
   AssignmentRowCompact: '6:295',
+  JiraStatus: '94:10536',
+  JiraStatusCompact: '94:10685',
   OneAgentWithUnassignedRegistration: '21:2160',
   AgentRun: '6:296',
   AttentionItem: '6:345',
