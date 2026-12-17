@@ -10,6 +10,8 @@
 
 **Specific commit** uses the optional branch name to find a PR with the same source branch and head SHA. If the branch was reused, the match changes, or discovery is inconclusive, enter the PR number. A matched PR must merge before release verification can use its merge SHA. Choose **Pull request** for squash merges because the original branch tip may never appear in the target branch. **Branch snapshot** checks the pinned commit directly, even when the branch moves.
 
+If GitHub [omits the merge commit from its REST response](https://docs.github.com/en/rest/about-the-rest-api/breaking-changes#version-2026-03-10), the dashboard uses the selected GitHub account to read it through GraphQL. This requires a connected account even for a public repository. If the merge commit cannot be verified, release tracking stays **Pending**. You can also track a known merge SHA as a **Specific commit** with the branch field empty.
+
 Review status summarizes votes. Branch policies can impose other requirements. CI shows the latest matching GitHub Actions workflow or the most recent matching Azure pipeline among 100 recent repository builds. Optional checks may be absent when access is limited or no matching run is available.
 
 ## Connect providers on this Mac

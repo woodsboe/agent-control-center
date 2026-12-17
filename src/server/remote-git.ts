@@ -57,6 +57,47 @@ function retryAt(headers: Headers) {
   return Number.isFinite(time) && time > Date.now() ? time : undefined;
 }
 
+// GitHub REST 2026-03-10 removed merge_commit_sha. Ask for the actual
+// merge commit, never the temporary potentialMergeCommit used for checks.
+const mergeQuery = `query MergeCommit($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    pullRequest(number: $number) { number state mergeCommit { oid } }
+  }
+}`;
+const mergeResult = z.object({
+  data: z.object({
+    repository: z.object({
+      nameWithOwner: z.string(),
+      pullRequest: z.object({
+        number: positiveId,
+        state: z.literal('MERGED'),
+        mergeCommit: z.object({ oid: sha }),
+      }),
+    }),
+  }),
+});
+
+const graphErrors = z.array(
+  z.object({ type: z.string().optional(), message: z.string().optional() }),
+);
+
+function rateLimited(headers: Headers) {
+  return headers.get('x-ratelimit-remaining') === '0' || headers.has('retry-after');
+}
+
+// Even HTTP 200 can contain partial data alongside GraphQL errors.
+function checkGraphErrors(value: unknown, headers: Headers) {
+  const errors = graphErrors.parse(value);
+  if (!errors.length) return;
+  if (
+    rateLimited(headers) ||
+    errors.some((error) => error.type === 'RATE_LIMITED' || /rate limit/i.test(error.message ?? ''))
+  )
+    throw new RemoteGitError('rate_limit', retryAt(headers));
+  throw new RemoteGitError('unavailable');
+}
+
 // Only the API host corresponding to the credential can receive it. URL paths
 // come from normalized repository names, never provider-supplied response links.
 function api(remote: GitRemote, token: string | undefined, signal: AbortSignal) {
@@ -78,35 +119,54 @@ function api(remote: GitRemote, token: string | undefined, signal: AbortSignal) 
       ? 'Bearer ' + token
       : 'Basic ' + Buffer.from(':' + token).toString('base64');
 
-  async function get<T>(path: string, schema: z.ZodType<T>, params: Record<string, string> = {}) {
-    const url = new URL(root + path);
-    if (!github) url.searchParams.set('api-version', '7.1');
-    for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
+  async function request<T>(url: URL, schema: z.ZodType<T>, body?: string) {
     try {
       const result = await fetch(url, {
-        method: 'GET',
-        headers,
+        method: body ? 'POST' : 'GET',
+        headers: body ? { ...headers, 'Content-Type': 'application/json' } : headers,
+        body,
         redirect: 'error',
         cache: 'no-store',
         signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
       });
-      if (
-        result.status === 429 ||
-        (result.status === 403 &&
-          (result.headers.get('x-ratelimit-remaining') === '0' ||
-            result.headers.has('retry-after')))
-      )
+      if (result.status === 429 || (result.status === 403 && rateLimited(result.headers)))
         throw new RemoteGitError('rate_limit', retryAt(result.headers));
       if (result.status === 401 || result.status === 403) throw new RemoteGitError('auth');
       if (result.status === 404) throw new RemoteGitError('missing');
       if (!result.ok) throw new RemoteGitError('unavailable');
-      return schema.parse(await result.json());
+      const payload = await result.json();
+      if (body && payload?.errors !== undefined) checkGraphErrors(payload.errors, result.headers);
+      return schema.parse(payload);
     } catch (error) {
       if (error instanceof RemoteGitError) throw error;
       throw new RemoteGitError('unavailable');
     }
   }
-  return { get, owner, azureProject, azureRepo, url: remote.url };
+
+  function get<T>(path: string, schema: z.ZodType<T>, params: Record<string, string> = {}) {
+    const url = new URL(root + path);
+    if (!github) url.searchParams.set('api-version', '7.1');
+    for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
+    return request(url, schema);
+  }
+
+  async function githubMergeCommit(number: number) {
+    if (!github || !token) return;
+    const { data } = await request(
+      new URL('https://api.github.com/graphql'),
+      mergeResult,
+      JSON.stringify({ query: mergeQuery, variables: { owner, name: project, number } }),
+    );
+    const { nameWithOwner, pullRequest } = data.repository;
+    if (
+      nameWithOwner.toLowerCase() !== (owner + '/' + project).toLowerCase() ||
+      pullRequest.number !== number
+    )
+      return;
+    return pullRequest.mergeCommit.oid;
+  }
+
+  return { get, githubMergeCommit, owner, azureProject, azureRepo, url: remote.url };
 }
 type Api = ReturnType<typeof api>;
 
@@ -149,8 +209,8 @@ export async function resolveBranch(
   throw new RemoteGitError('branch');
 }
 
-// CI and reviews may require extra scopes. They don't supply deployment proof.
-// Preserve the verified PR even when one of these secondary details is absent.
+// Preserve the REST PR if extra details aren't available. Without a verified
+// merge commit the release check stays pending, even when CI passed.
 async function optional<T>(request: Promise<T>) {
   try {
     return await request;
@@ -269,7 +329,11 @@ async function githubInfo(client: Api, target: Target): Promise<RemoteGit> {
   const repositoryId =
     results[0]?.repositoryId ?? String((await get('', z.object({ id: positiveId }))).id);
   const ref = selected?.branch ?? target.branch;
-  const commit = selected?.mergeCommit ?? selected?.head ?? target.commit;
+  const mergeCommit =
+    selected?.state === 'merged' && !selected.mergeCommit
+      ? await optional(client.githubMergeCommit(selected.number))
+      : selected?.mergeCommit;
+  const commit = mergeCommit ?? selected?.head ?? target.commit;
   const [tip, review, ci] = await Promise.all([
     ref ? optional(githubTip(client, ref)) : undefined,
     selected && optional(githubReview(client, selected.number)),
@@ -277,7 +341,7 @@ async function githubInfo(client: Api, target: Target): Promise<RemoteGit> {
   ]);
   let pr: Pr | undefined;
   if (selected) {
-    const { number, branch, head, state, mergeCommit } = selected;
+    const { number, branch, head, state } = selected;
     pr = {
       number,
       branch,

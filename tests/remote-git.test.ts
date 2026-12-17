@@ -123,6 +123,126 @@ describe('GitHub', () => {
     merged_at: '2026-01-02T00:00:00Z',
     merge_commit_sha: merge,
   };
+  const missingMerge = { ...pull, merge_commit_sha: undefined };
+  const pullRequest = { number: 41, state: 'MERGED', mergeCommit: { oid: merge } };
+  const repository = { nameWithOwner: 'Acme/Web', pullRequest };
+  const graphCalls = () => transport.mock.calls.filter(([url]) => url.pathname === '/graphql');
+
+  function mockMerge(graph: () => Response, rest: unknown = missingMerge) {
+    transport.mockImplementation(async ({ pathname }) => {
+      if (pathname === '/graphql') return graph();
+      if (pathname.endsWith('/pulls/41') || pathname.endsWith('/pulls')) return Response.json(rest);
+      if (pathname.endsWith('/actions/runs'))
+        return Response.json({
+          workflow_runs: [{ id: 9, status: 'completed', conclusion: 'success', head_sha: merge }],
+        });
+      return new Response(null, { status: 404 });
+    });
+  }
+
+  it.each([
+    ['explicit', manual, missingMerge],
+    ['discovered', pinned, [{ ...pull, merge_commit_sha: null }]],
+  ] as const)(
+    'resolves a missing merge SHA before checking CI for %s PRs',
+    async (_, target, rest) => {
+      mockMerge(() => Response.json({ data: { repository } }), rest);
+      const git = await readRemote(github, target, 'fixture', signal);
+      expect(git.pr).toMatchObject({ number: 41, state: 'merged', head, mergeCommit: merge });
+      expect(git.ci?.state).toBe('passed');
+      expect(
+        transport.mock.calls
+          .find(([url]) => url.pathname.endsWith('/actions/runs'))?.[0]
+          .searchParams.get('head_sha'),
+      ).toBe(merge);
+      const calls = graphCalls();
+      expect(calls).toHaveLength(1);
+      const [[url, options]] = calls;
+      expect(url.href).toBe('https://api.github.com/graphql');
+      expect(options).toMatchObject({
+        method: 'POST',
+        redirect: 'error',
+        cache: 'no-store',
+        signal: expect.any(AbortSignal),
+      });
+      const headers = new Headers(options.headers);
+      expect(headers.get('Authorization')).toBe('Bearer fixture');
+      expect(headers.get('Content-Type')).toContain('application/json');
+      const { query, variables } = JSON.parse(String(options.body));
+      expect(variables).toEqual({ owner: 'acme', name: 'web', number: 41 });
+      expect(query).toMatch(/mergeCommit\s*\{\s*oid\s*\}/);
+      expect(query).not.toContain('mutation');
+    },
+  );
+
+  it('uses the REST merge SHA directly and keeps anonymous checks on REST', async () => {
+    const graph = () => Response.json({ data: { repository } });
+    mockMerge(graph, { ...pull, merge_commit_sha: active });
+    expect((await readRemote(github, manual, 'fixture', signal)).pr?.mergeCommit).toBe(active);
+    mockMerge(graph);
+    const anonymous = await readRemote(github, manual, undefined, signal);
+    expect(anonymous.pr?.state).toBe('merged');
+    expect(anonymous.pr?.mergeCommit).toBeUndefined();
+    expect(graphCalls()).toHaveLength(0);
+  });
+
+  it.each([
+    ['wrong repository', { ...repository, nameWithOwner: 'acme/other' }],
+    ['wrong PR', { ...repository, pullRequest: { ...pullRequest, number: 42 } }],
+    ['unmerged PR', { ...repository, pullRequest: { ...pullRequest, state: 'CLOSED' } }],
+    ['missing commit', { ...repository, pullRequest: { ...pullRequest, mergeCommit: null } }],
+    [
+      'invalid SHA',
+      { ...repository, pullRequest: { ...pullRequest, mergeCommit: { oid: 'short' } } },
+    ],
+    ['missing repository', null],
+  ] as const)(
+    'leaves release proof unresolved for GraphQL evidence with %s',
+    async (_, candidate) => {
+      mockMerge(() => Response.json({ data: { repository: candidate } }));
+      const git = await readRemote(github, manual, 'fixture', signal);
+      expect(graphCalls()).toHaveLength(1);
+      expect(git.pr).toMatchObject({ state: 'merged', head });
+      expect(git.pr?.mergeCommit).toBeUndefined();
+    },
+  );
+
+  it('does not trust partial GraphQL data or leak provider errors into the PR', async () => {
+    for (const response of [
+      Response.json({ data: { repository }, errors: [{ message: 'secret' }] }),
+      new Response('secret', { status: 403 }),
+      new Response('secret'),
+    ]) {
+      mockMerge(() => response);
+      const git = await readRemote(github, manual, 'fixture', signal);
+      expect(git.pr?.state).toBe('merged');
+      expect(git.pr?.mergeCommit).toBeUndefined();
+      expect(JSON.stringify(git)).not.toContain('secret');
+    }
+  });
+
+  it.each([
+    ['explicit GraphQL error', 200, 'RATE_LIMITED', '1'],
+    ['exhausted quota', 200, undefined, '0'],
+    ['HTTP rate limit', 429, undefined, '1'],
+  ] as const)('propagates GraphQL rate limits for %s', async (_, status, type, remaining) => {
+    const reset = Math.ceil(Date.now() / 1000) + 60;
+    mockMerge(() =>
+      Response.json(
+        { errors: [{ type, message: 'secret' }] },
+        {
+          status,
+          headers: { 'x-ratelimit-reset': String(reset), 'x-ratelimit-remaining': remaining },
+        },
+      ),
+    );
+    await expect(readRemote(github, manual, 'fixture', signal)).rejects.toMatchObject({
+      code: 'rate_limit',
+      retryAt: reset * 1000,
+      message: expect.not.stringContaining('secret'),
+    });
+  });
+
   it('finds an exact merged PR, reduces the latest review by each user and links its workflow', async () => {
     transport.mockImplementation(async ({ pathname }) => {
       if (pathname.endsWith('/pulls')) return Response.json([pull]);
@@ -181,6 +301,7 @@ describe('GitHub', () => {
     const git = await readRemote(github, manual, 'fixture', signal);
     expect(git.pr).toMatchObject({ state, review: 'unknown', head });
     expect(git.pr?.mergeCommit).toBeUndefined();
+    expect(graphCalls()).toHaveLength(0);
     expect(git.ci).toBeUndefined();
     expect(transport.mock.calls[0][0].pathname).toBe('/repos/acme/web/pulls/41');
     expect(new Headers(transport.mock.calls[0][1].headers).get('Authorization')).toBe(
@@ -190,15 +311,16 @@ describe('GitHub', () => {
 
   it('requires an explicit choice on repeated or mismatched PRs', async () => {
     for (const pulls of [
-      [pull, { ...pull, number: 42 }],
-      [{ ...pull, head: { ref: branch, sha: active } }],
+      [missingMerge, { ...missingMerge, number: 42 }],
+      [{ ...missingMerge, head: { ref: branch, sha: active } }],
     ]) {
       transport
         .mockResolvedValueOnce(Response.json(pulls))
         .mockImplementation(async () => new Response(null, { status: 404 }));
-      const result = await readRemote(github, pinned, undefined, signal);
+      const result = await readRemote(github, pinned, 'fixture', signal);
       expect(result.ambiguous).toBe(true);
       expect(result.pr).toBeUndefined();
+      expect(graphCalls()).toHaveLength(0);
     }
   });
 
