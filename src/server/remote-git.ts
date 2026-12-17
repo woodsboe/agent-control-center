@@ -7,6 +7,7 @@ export { parseRemote, localRemote } from './remote-origin';
 const messages = {
   auth: 'Check the Git connection and repository permissions.',
   missing: 'Repository or pull request not found. Check the URL, PR number and access.',
+  branch: 'Remote branch not found. Check the branch name, repository URL and access.',
   rate_limit: 'The Git provider is rate limiting requests. Try again later.',
   unavailable: 'Could not verify the remote Git details. Try again.',
 };
@@ -108,6 +109,45 @@ function api(remote: GitRemote, token: string | undefined, signal: AbortSignal) 
   return { get, owner, azureProject, azureRepo, url: remote.url };
 }
 type Api = ReturnType<typeof api>;
+
+async function githubTip({ get }: Api, ref: string) {
+  const tip = await get(
+    '/git/ref/heads/' + ref.split('/').map(encodeURIComponent).join('/'),
+    z.object({ ref: z.string(), object: z.object({ sha }) }),
+  );
+  return tip.ref === 'refs/heads/' + ref ? tip.object.sha : undefined;
+}
+
+async function azureTip({ get, azureRepo }: Api, ref: string) {
+  const refs = await get(
+    azureRepo + '/refs',
+    z.object({ value: z.array(z.object({ name: z.string(), objectId: sha })) }),
+    { filter: 'heads/' + ref, $top: '100' },
+  );
+  // The Azure filter matches prefixes, including other branches.
+  return refs.value.find((r) => r.name === 'refs/heads/' + ref)?.objectId;
+}
+
+// Explicit branch tracking captures one exact remote tip before saving. Later
+// checks can still verify it if the branch moves, is deleted or is reused.
+export async function resolveBranch(
+  remote: GitRemote,
+  ref: string,
+  token: string | undefined,
+  signal: AbortSignal,
+) {
+  if (!branch.safeParse(ref).success) throw new RemoteGitError('branch');
+  const client = api(remote, token, signal);
+  try {
+    const tip = await (remote.provider === 'github'
+      ? githubTip(client, ref)
+      : azureTip(client, ref));
+    if (tip) return tip;
+  } catch (error) {
+    if (!(error instanceof RemoteGitError) || error.code !== 'missing') throw error;
+  }
+  throw new RemoteGitError('branch');
+}
 
 // CI and reviews may require extra scopes. They don't supply deployment proof.
 // Preserve the verified PR even when one of these secondary details is absent.
@@ -231,13 +271,7 @@ async function githubInfo(client: Api, target: Target): Promise<RemoteGit> {
   const ref = selected?.branch ?? target.branch;
   const commit = selected?.mergeCommit ?? selected?.head ?? target.commit;
   const [tip, review, ci] = await Promise.all([
-    ref &&
-      optional(
-        get(
-          '/git/ref/heads/' + ref.split('/').map(encodeURIComponent).join('/'),
-          z.object({ ref: z.string(), object: z.object({ sha }) }),
-        ),
-      ),
+    ref ? optional(githubTip(client, ref)) : undefined,
     selected && optional(githubReview(client, selected.number)),
     commit ? optional(githubCi(client, commit)) : undefined,
   ]);
@@ -259,7 +293,7 @@ async function githubInfo(client: Api, target: Target): Promise<RemoteGit> {
     pr,
     ambiguous,
     ci,
-    branchCommit: tip && tip.ref === 'refs/heads/' + ref ? tip.object.sha : undefined,
+    branchCommit: tip,
   };
 }
 
@@ -382,16 +416,8 @@ async function azureInfo(client: Api, target: Target): Promise<RemoteGit> {
     mergeCommit: selected.state === 'merged' ? selected.merge : undefined,
   };
   const commit = pr?.mergeCommit ?? pr?.head ?? target.commit;
-  const [refs, ci] = await Promise.all([
-    ref
-      ? optional(
-          get(
-            repo + '/refs',
-            z.object({ value: z.array(z.object({ name: z.string(), objectId: sha })) }),
-            { filter: 'heads/' + ref, $top: '100' },
-          ),
-        )
-      : undefined,
+  const [tip, ci] = await Promise.all([
+    ref ? optional(azureTip({ ...client, azureRepo: repo }, ref)) : undefined,
     commit ? optional(azureCi(client, repositoryId, commit, selected)) : undefined,
   ]);
   return {
@@ -399,7 +425,7 @@ async function azureInfo(client: Api, target: Target): Promise<RemoteGit> {
     pr,
     ambiguous,
     ci,
-    branchCommit: refs?.value.find((r) => r.name === 'refs/heads/' + ref)?.objectId,
+    branchCommit: tip,
   };
 }
 

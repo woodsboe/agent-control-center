@@ -20,7 +20,9 @@ import {
   type RemoteState,
 } from '@/domain/remote';
 import type { Checkout } from '@/domain/repositories';
+import { AzureReleaseFields, type ReleaseSelection } from './azure-release-fields';
 import { AccountPicker, ProviderAccounts, githubPreview } from './provider-accounts';
+import { AccountLine } from './production-status';
 import s from './remote.module.css';
 
 function useConnections(client: RemoteClient) {
@@ -127,6 +129,7 @@ type FormProps = {
 const options = [
   { id: 'unconfigured', label: 'Set up later' },
   { id: 'vercel', label: 'Vercel' },
+  { id: 'azure-releases', label: 'Azure DevOps Releases' },
   { id: 'custom', label: 'Version endpoint' },
   { id: 'none', label: 'No deployment required' },
 ];
@@ -147,8 +150,10 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
   const config = state?.config;
   const previous = config?.deployment;
   const vercel = previous?.provider === 'vercel' ? previous : undefined;
+  const releases = previous?.provider === 'azure-releases' ? previous : undefined;
   const [url, setUrl] = useState(config?.url ?? state?.suggestion?.url ?? '');
-  const [mode, setMode] = useState(config?.pr ? 'pr' : 'commit');
+  const [mode, setMode] = useState(config?.pr ? 'pr' : config?.trackBranch ? 'branch' : 'commit');
+  const [repin, setRepin] = useState(false);
   const [pr, setPR] = useState(String(config?.pr ?? state?.git?.pr?.number ?? ''));
   const [branch, setBranch] = useState((config ? config.branch : item.originalBranch) ?? '');
   const [sha, setSha] = useState(
@@ -172,6 +177,18 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
   const connections = useConnections(client);
   const [changes, setChanges] = useState<AccountChanges>({});
   const organization = azureOrganization(url.trim());
+  const [releaseOrg, setReleaseOrg] = useState(releases?.organization ?? organization ?? '');
+  const [releaseProject, setReleaseProject] = useState(
+    () =>
+      releases?.project ??
+      (organization ? decodeURIComponent(new URL(url.trim()).pathname.split('/')[2]) : ''),
+  );
+  const [pipeline, setPipeline] = useState<ReleaseSelection | undefined>(releases);
+  const azureReleases = source === 'azure-releases';
+  const pinned =
+    config?.trackBranch && !repin && config.branch === branch.trim() && config.url === url.trim()
+      ? config.commit
+      : null;
   const gitProvider = githubRepositoryOwner(url.trim())
     ? 'github'
     : organization
@@ -180,6 +197,7 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
   const settings = connections.values;
   const active: Provider[] = gitProvider ? [gitProvider] : [];
   if (source === 'vercel') active.push('vercel');
+  if (azureReleases && gitProvider !== 'azure') active.push('azure');
   function selection(provider: Provider): ProviderAccount | undefined {
     const key = `${provider}Account` as const;
     return changes[key] === undefined ? state?.[key] : (changes[key] ?? undefined);
@@ -192,13 +210,31 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
       ? !hasGitHubConnection(settings, current.owner)
       : !hasProviderConnection(settings, provider, current.owner);
   });
+  const releaseQuery = {
+    organization: releaseOrg.trim(),
+    project: releaseProject.trim(),
+    azureAccount: selection('azure') ?? null,
+  };
+  const releaseAccess = providerAccess(
+    settings,
+    'azure',
+    releaseQuery.organization,
+    selection('azure'),
+  );
+  const canLoad = 'owner' in releaseAccess && !releaseAccess.unavailable;
+  const incomplete =
+    azureReleases && (!canLoad || !pipeline?.artifactAlias || !pipeline.productionEnvironmentId);
   function accountPicker(provider: Provider) {
     if (!settings) return null;
     const account = selection(provider);
     const preview =
       provider === 'github'
         ? githubPreview(url, settings)
-        : providerPreview(settings, provider, provider === 'azure' ? organization : team.trim());
+        : providerPreview(
+            settings,
+            provider,
+            provider === 'azure' ? (organization ?? releaseQuery.organization) : team.trim(),
+          );
     if (!account && !settings[provider] && !settings[`${provider}Owners`]?.length)
       return (
         <span className={s.small}>
@@ -220,6 +256,7 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
         busy={busy}
         onChange={(next) => {
           setError('');
+          if (provider === 'azure') setPipeline(undefined);
           setChanges((current) => ({ ...current, [`${provider}Account`]: next }));
         }}
       />
@@ -236,7 +273,7 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
   const input = { autoComplete: 'off', spellCheck: 'false' as const, isReadOnly: busy };
 
   async function submit() {
-    if (busy || (!remove && needsAccount)) return;
+    if (busy || (!remove && (needsAccount || incomplete))) return;
     setError('');
     if (!remove) {
       if (!/^https:\/\/[^@/?#]+\/[^?#]+$/i.test(url.trim()))
@@ -245,21 +282,29 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
         return setError('Enter the pull request number.');
       if (mode === 'commit' && !/^[0-9a-f]{40}$/i.test(sha.trim()))
         return setError('Enter the full 40-character commit SHA.');
+      if (mode === 'branch' && !branch.trim()) return setError('Enter the remote branch name.');
       if (source === 'vercel' && (!project.trim() || !domain.trim()))
         return setError('Enter the project ID and production domain.');
       if (source === 'custom' && !selected) return setError('Choose an allowed version endpoint.');
     }
     const deployment: DeploymentConfig =
-      source === 'vercel'
+      azureReleases && pipeline
         ? {
-            provider: 'vercel',
-            projectId: project.trim(),
-            teamId: team.trim() || undefined,
-            domain: domain.trim().toLowerCase(),
+            ...pipeline,
+            provider: 'azure-releases',
+            organization: releaseQuery.organization,
+            project: releaseQuery.project,
           }
-        : source === 'custom'
-          ? { provider: 'custom', endpoint: selected }
-          : { provider: source === 'none' ? 'none' : 'unconfigured' };
+        : source === 'vercel'
+          ? {
+              provider: 'vercel',
+              projectId: project.trim(),
+              teamId: team.trim() || undefined,
+              domain: domain.trim().toLowerCase(),
+            }
+          : source === 'custom'
+            ? { provider: 'custom', endpoint: selected }
+            : { provider: source === 'none' ? 'none' : 'unconfigured' };
     setSubmitting(true);
     try {
       await save(
@@ -270,14 +315,17 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
               deployment,
               ...(mode === 'pr'
                 ? { pr: Number(pr), branch: null, commit: null }
-                : { branch: branch.trim() || null, commit: sha.trim().toLowerCase() }),
+                : mode === 'branch'
+                  ? { trackBranch: true, branch: branch.trim(), commit: pinned }
+                  : { branch: branch.trim() || null, commit: sha.trim().toLowerCase() }),
             },
         // Never send a hidden choice after switching Git hosts or deployment methods.
         remove
           ? undefined
           : {
               githubAccount: gitProvider === 'github' ? changes.githubAccount : undefined,
-              azureAccount: gitProvider === 'azure' ? changes.azureAccount : undefined,
+              azureAccount:
+                gitProvider === 'azure' || azureReleases ? changes.azureAccount : undefined,
               vercelAccount: source === 'vercel' ? changes.vercelAccount : undefined,
             },
       );
@@ -334,6 +382,7 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
             onChange={setMode}
             options={[
               { id: 'pr', label: 'Pull request' },
+              { id: 'branch', label: 'Branch snapshot' },
               { id: 'commit', label: 'Specific commit' },
             ]}
           />
@@ -345,6 +394,34 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
               onChange={setPR}
               placeholder="284"
             />
+          ) : mode === 'branch' ? (
+            <>
+              <TextField
+                {...input}
+                label="Branch"
+                value={branch}
+                onChange={setBranch}
+                placeholder="release/summer"
+                description={
+                  pinned
+                    ? 'Pinned to ' + pinned.slice(0, 7) + ' until you select a new tip.'
+                    : 'Saving pins the latest remote commit. Later pushes won’t change this snapshot.'
+                }
+              />
+              {pinned && (
+                <div className={s.inline}>
+                  <Button
+                    size="sm"
+                    type="button"
+                    variant="secondary"
+                    isDisabled={busy}
+                    onPress={() => setRepin(true)}
+                  >
+                    Use latest tip
+                  </Button>
+                </div>
+              )}
+            </>
           ) : (
             <>
               <TextField {...input} label="Branch (optional)" value={branch} onChange={setBranch} />
@@ -378,6 +455,44 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
             onChange={setSource}
             isDisabled={busy}
           />
+          {azureReleases && (
+            <>
+              <TextField
+                {...input}
+                label="Organization"
+                placeholder="studio-north"
+                value={releaseOrg}
+                onChange={(next) => {
+                  setReleaseOrg(next);
+                  setPipeline(undefined);
+                }}
+              />
+              <TextField
+                {...input}
+                label="Project"
+                placeholder="North.Shop"
+                value={releaseProject}
+                onChange={(next) => {
+                  setReleaseProject(next);
+                  setPipeline(undefined);
+                }}
+              />
+              {gitProvider !== 'azure' ? (
+                accountPicker('azure')
+              ) : (
+                <AccountLine provider="azure" preview access={releaseAccess} />
+              )}
+              <AzureReleaseFields
+                key={JSON.stringify(releaseQuery)}
+                client={client}
+                query={releaseQuery}
+                value={pipeline}
+                onChange={setPipeline}
+                evidence={state?.deployment?.azureRelease}
+                disabled={busy || !canLoad}
+              />
+            </>
+          )}
           {source === 'vercel' && (
             <>
               <TextField
@@ -448,7 +563,7 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
           type="submit"
           size="sm"
           variant={remove ? 'danger' : 'primary'}
-          isDisabled={busy || (!remove && needsAccount)}
+          isDisabled={busy || (!remove && (needsAccount || incomplete))}
           aria-busy={submitting}
         >
           {submitting

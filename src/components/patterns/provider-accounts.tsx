@@ -34,7 +34,8 @@ const accountCopy = {
     token: 'Create a personal access token',
     matchHelp: 'Match the repository organization, then use the default account.',
     setupHelp: 'Add an account for each Azure DevOps organization.',
-    detail: 'Use the organization in dev.azure.com/organization. Grant Code and Build read access.',
+    detail:
+      'Use the organization in dev.azure.com/organization. Grant Code and Build read access for Azure Repos. For classic releases, grant Release and Build read access.',
     error: 'Enter the organization name, such as studio-north.',
   },
   vercel: {

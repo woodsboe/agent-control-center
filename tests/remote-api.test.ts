@@ -6,21 +6,32 @@ import { openTracker, type Tracker } from '../packages/tracker';
 import { POST } from '../src/app/api/remote/route';
 import {
   remoteStaleMs,
+  type AzureReleaseConfig,
+  type DeploymentEvidence,
   type RemoteConfig,
   type RemoteDetails,
   type RemoteGit,
 } from '../src/domain/remote';
+import { azureReleaseOptions } from '../src/server/azure-releases';
 import { verifyDeployment } from '../src/server/deployments';
 import { getConnections, readRemoteToken } from '../src/server/remote-connections';
-import { containsCommit, localRemote, readRemote, RemoteGitError } from '../src/server/remote-git';
+import {
+  containsCommit,
+  localRemote,
+  readRemote,
+  RemoteGitError,
+  resolveBranch,
+} from '../src/server/remote-git';
 import { pollRemotes } from '../src/server/remote-sync';
 
 vi.mock(import('../src/server/remote-git'), async (original) => ({
   ...(await original()),
   localRemote: vi.fn(),
   readRemote: vi.fn(),
+  resolveBranch: vi.fn(),
   containsCommit: vi.fn(),
 }));
+vi.mock('../src/server/azure-releases', () => ({ azureReleaseOptions: vi.fn() }));
 vi.mock(import('../src/server/deployments'), async (original) => ({
   ...(await original()),
   verifyDeployment: vi.fn(),
@@ -42,6 +53,14 @@ const config: RemoteConfig = {
   commit,
   branch: 'feature',
   deployment: { provider: 'vercel', projectId: 'prj_web', domain: 'web.example.com' },
+};
+const release: AzureReleaseConfig = {
+  provider: 'azure-releases',
+  organization: 'studio',
+  project: 'Shop.Web',
+  definitionId: 17,
+  artifactAlias: '_Backend',
+  productionEnvironmentId: 55,
 };
 const checkout = {
   repository: 'web',
@@ -421,6 +440,222 @@ it('pins the assignment SHA independently of the current checkout and remote tip
   expect(db.remoteMappings()).toHaveLength(0);
   expect(db.repository(id)).toBeDefined();
   expect(db.snapshot().assignments[0].production).toBeUndefined();
+});
+
+it('discovers Azure Release options read-only with the chosen account and sanitized failures', async () => {
+  const azureAccount = { owner: 'work' };
+  const query = {
+    action: 'azureReleaseOptions',
+    organization: 'Studio',
+    project: release.project,
+    azureAccount,
+  };
+  for (const invalid of [
+    { organization: '../org' },
+    { project: '..' },
+    { project: 'a/b' },
+    { project: ' %2F' },
+    { definitionId: 0 },
+    { azureAccount: { owner: '../work' } },
+    { token: 'private' },
+  ])
+    expect((await post({ ...query, ...invalid })).status).toBe(400);
+  expect((await post(query, { origin: 'https://remote.example' })).status).toBe(403);
+  expect(readRemoteToken).not.toHaveBeenCalled();
+  const options = vi.mocked(azureReleaseOptions);
+  const pipelines = [{ id: 17, name: 'App' }];
+  options
+    .mockResolvedValueOnce({ pipelines })
+    .mockResolvedValueOnce({ artifacts: ['_App'], environments: [] });
+  const first = await post(query);
+  expect(first.headers.get('cache-control')).toBe('private, no-store');
+  expect(await first.json()).toEqual({ pipelines });
+  expect(readRemoteToken).toHaveBeenCalledWith('azure', 'studio', azureAccount);
+  expect(await (await post({ ...query, definitionId: 17 })).json()).toEqual({
+    artifacts: ['_App'],
+    environments: [],
+  });
+  expect(options).toHaveBeenLastCalledWith(
+    {
+      organization: 'studio',
+      project: release.project,
+      definitionId: 17,
+      azureAccount,
+    },
+    'azure-secret',
+    expect.any(AbortSignal),
+  );
+  options.mockRejectedValueOnce(new Error('private body'));
+  const failed = await post(query);
+  expect(failed.status).toBe(502);
+  expect(await failed.text()).not.toContain('private');
+  vi.mocked(readRemoteToken).mockResolvedValueOnce(undefined);
+  expect((await post({ ...query, azureAccount: null })).status).toBe(400);
+  expect(options).toHaveBeenCalledTimes(3);
+  expect(db.remoteMappings()).toHaveLength(0);
+  expect(db.providerAccounts(id)).toEqual({});
+});
+
+it('pins the authenticated branch tip on save and never auto-matches a PR or silently advances', async () => {
+  const pin = vi.mocked(resolveBranch);
+  const githubAccount = { owner: 'team' };
+  vi.mocked(getConnections).mockReturnValue({ ...connections, githubOwners: ['team'] });
+  const branch = {
+    ...config,
+    trackBranch: true,
+    commit: null,
+    branch: 'release/Web',
+    deployment: release,
+  };
+  const body = { action: 'configure', taskId, id, config: branch, githubAccount };
+  for (const invalid of [{ branch: null }, { pr: 2 }, { commit }, { branch: '../other' }])
+    expect((await post({ ...body, config: { ...branch, ...invalid } })).status).toBe(400);
+  expect(pin).not.toHaveBeenCalled();
+  pin.mockRejectedValueOnce(new RemoteGitError('branch'));
+  expect((await post(body)).status).toBe(400);
+  expect(db.githubAccount(id)).toBeUndefined();
+  expect(db.remoteMappings()).toHaveLength(0);
+  pin.mockResolvedValueOnce(commit);
+  const first = await request('configure', { id, config: branch, githubAccount });
+  expect(readRemoteToken).toHaveBeenCalledWith('github', 'acme', githubAccount);
+  expect(pin).toHaveBeenLastCalledWith(
+    { provider: 'github', url },
+    branch.branch,
+    'github-secret',
+    expect.any(AbortSignal),
+  );
+  const saved = first.remotes[id].config!;
+  expect(saved).toEqual({ ...branch, commit });
+  expect(git.mock.calls.at(-1)![1]).toEqual({ branch: null, commit });
+  await request('refresh');
+  expect(verify.mock.calls.at(-1)![0].targetSha).toBe(commit);
+  await configure({ ...saved, deployment: { ...release, definitionId: 20 } });
+  expect(pin).toHaveBeenCalledTimes(2);
+  expect((await post({ ...body, config: { ...saved, branch: 'other' } })).status).toBe(400);
+  pin.mockResolvedValueOnce(merge);
+  expect((await configure(branch)).remotes[id].config?.commit).toBe(merge);
+  expect(verify.mock.calls.at(-1)![0].targetSha).toBe(merge);
+});
+
+it('distinguishes a missing GitHub repository or PR from a pending Azure release', async () => {
+  git.mockRejectedValueOnce(new RemoteGitError('missing'));
+  const { remotes } = await configure({ deployment: release, pr: 10 });
+  expect(remotes[id].error).toContain('GitHub account access');
+  expect(remotes[id].deployment).toBeUndefined();
+  expect(verify).not.toHaveBeenCalled();
+  expect(readRemoteToken).toHaveBeenCalledTimes(1);
+});
+
+it('keeps Azure Releases credentials separate from GitHub merge and comparison credentials', async () => {
+  const githubAccount = { owner: 'team' };
+  const azureAccount = { owner: 'work' };
+  vi.mocked(getConnections).mockReturnValue({
+    ...connections,
+    githubOwners: ['team'],
+    azureOwners: ['work'],
+  });
+  const setup = {
+    id,
+    config: { ...config, deployment: release, pr: 10 },
+    githubAccount,
+    azureAccount,
+  };
+  git.mockResolvedValueOnce({ pr, repositoryId: '123' });
+  const first = await request('configure', setup);
+  expect(first.remotes[id]).toMatchObject({
+    githubAccess: { source: 'project', owner: 'team' },
+    azureReleaseAccess: { source: 'project', owner: 'work' },
+  });
+  expect(first.remotes[id]).not.toHaveProperty('azureAccess');
+  expect(readRemoteToken).toHaveBeenCalledWith('azure', 'studio', azureAccount);
+  expect(verify.mock.calls[0][0]).toMatchObject({
+    config: release,
+    repositoryId: '123',
+    targetSha: merge,
+    token: 'azure-secret',
+  });
+  await verify.mock.calls[0][0].contains(merge, commit);
+  expect(containsCommit).toHaveBeenCalledWith(
+    { provider: 'github', url },
+    merge,
+    commit,
+    'github-secret',
+    expect.any(AbortSignal),
+  );
+  expect(JSON.stringify([first, db.remoteMappings()])).not.toContain('secret');
+  vi.mocked(readRemoteToken).mockClear();
+  git.mockResolvedValueOnce({ pr: { ...pr, state: 'open' } });
+  await request('refresh');
+  expect(readRemoteToken).toHaveBeenCalledExactlyOnceWith('github', 'acme', githubAccount);
+  expect(verify.mock.calls.at(-1)![0].targetSha).toBeUndefined();
+});
+
+it('uses organization matching independently for Azure Git and Azure Releases', async () => {
+  const repo = 'https://dev.azure.com/Source/web/_git/app';
+  vi.mocked(getConnections).mockReturnValue({ ...connections, azureOwners: ['source', 'studio'] });
+  vi.mocked(readRemoteToken).mockImplementation(async (_provider, org) => org + '-fixture');
+  const first = await configure({ url: repo, deployment: release });
+  expect(git.mock.calls[0][2]).toBe('source-fixture');
+  expect(verify.mock.calls[0][0].token).toBe('studio-fixture');
+  expect(first.remotes[id]).toMatchObject({
+    azureAccess: { source: 'owner', owner: 'source' },
+    azureReleaseAccess: { source: 'owner', owner: 'studio' },
+  });
+  await configure({ url: repo, deployment: { ...release, organization: 'Source' } });
+  expect(verify.mock.calls.at(-1)![0].token).toBe('source-fixture');
+});
+
+it('groups identical Azure Release destinations and masks expired or superseded environment evidence', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const worktree = db.linkRepository(taskId, {
+    ...checkout,
+    path: '/worktrees/feature',
+    linked: true,
+  })!;
+  const proof: DeploymentEvidence = {
+    status: 'deployed',
+    checkedAt: Date.now(),
+    targetSha: commit,
+    detail: 'Production succeeded.',
+    azureRelease: {
+      pipeline: 'App',
+      environments: [{ id: 55, name: 'Production', status: 'released' }],
+    },
+  };
+  verify.mockResolvedValue(proof);
+  vi.mocked(getConnections).mockReturnValue({ ...connections, azureOwners: ['work'] });
+  await configure({ deployment: release });
+  const same = await configure({ deployment: release }, worktree.id);
+  expect(same.summary).toEqual({ status: 'deployed', live: 0, total: 1, checkedAt: Date.now() });
+  for (const change of [
+    { definitionId: 18 },
+    { artifactAlias: '_App' },
+    { productionEnvironmentId: 54 },
+    { project: 'Site' },
+    { organization: 'other' },
+  ])
+    expect(
+      (await configure({ deployment: { ...release, ...change } }, worktree.id)).summary?.total,
+    ).toBe(2);
+  const changed = await request('configure', {
+    id: worktree.id,
+    config: { ...config, deployment: release },
+    azureAccount: { owner: 'work' },
+  });
+  expect(changed.remotes[id].deployment).toBeUndefined();
+  expect(changed.summary?.status).toBe('unknown');
+  expect(verify.mock.calls.at(-1)![0].previous).toBeUndefined();
+  expect(changed.remotes[worktree.id].deployment?.azureRelease).toEqual(proof.azureRelease);
+  await request('refresh');
+  expect(verify.mock.calls.slice(-2).map(([input]) => input.previous)).toEqual(
+    expect.arrayContaining([undefined, proof]),
+  );
+  expect((await request('details')).summary?.status).toBe('deployed');
+  vi.setSystemTime(Date.now() + remoteStaleMs);
+  const stale = await request('details');
+  expect(stale.summary?.status).toBe('unknown');
+  expect(stale.remotes[id].deployment).not.toHaveProperty('azureRelease');
+  expect(JSON.stringify(db.snapshot())).not.toContain('Production succeeded.');
 });
 
 it('requires a verified merge for a selected PR, including after a squash or new pushes', async () => {

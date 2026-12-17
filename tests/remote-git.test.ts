@@ -3,7 +3,13 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { containsCommit, localRemote, parseRemote, readRemote } from '../src/server/remote-git';
+import {
+  containsCommit,
+  localRemote,
+  parseRemote,
+  readRemote,
+  resolveBranch,
+} from '../src/server/remote-git';
 
 const github = { provider: 'github', url: 'https://github.com/acme/web' } as const;
 const azure = { provider: 'azure', url: 'https://dev.azure.com/acme/Shop%20Web/_git/api' } as const;
@@ -18,6 +24,43 @@ const transport = vi.fn<(url: URL, init: RequestInit) => Promise<Response>>();
 
 beforeEach(() => vi.stubGlobal('fetch', transport.mockReset()));
 afterEach(() => vi.unstubAllGlobals());
+
+it('resolves exact branch tips for GitHub and Azure Repos without searching pull requests', async () => {
+  const ref = 'refs/heads/' + branch;
+  transport
+    .mockResolvedValueOnce(Response.json({ ref, object: { sha: head } }))
+    .mockResolvedValueOnce(
+      Response.json({
+        value: [
+          { name: ref + '-other', objectId: active },
+          { name: ref, objectId: merge },
+        ],
+      }),
+    );
+  expect(await resolveBranch(github, branch, 'fixture', signal)).toBe(head);
+  expect(await resolveBranch(azure, branch, 'fixture', signal)).toBe(merge);
+  const [[gh], [az]] = transport.mock.calls;
+  expect(gh.pathname).toBe('/repos/acme/web/git/ref/heads/topic/fix%231');
+  expect(az.pathname).toBe('/acme/Shop%20Web/_apis/git/repositories/api/refs');
+  expect(az.searchParams.get('filter')).toBe('heads/' + branch);
+});
+
+it('fails closed on missing, mismatched and malformed branch refs', async () => {
+  transport
+    .mockResolvedValueOnce(new Response('secret', { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ ref: 'refs/heads/another', object: { sha: head } }))
+    .mockResolvedValueOnce(
+      Response.json({ value: [{ name: 'refs/heads/' + branch + '2', objectId: merge }] }),
+    );
+  for (const remote of [github, github, azure])
+    await expect(resolveBranch(remote, branch, 'fixture', signal)).rejects.toMatchObject({
+      code: 'branch',
+    });
+  await expect(resolveBranch(github, '../other', 'fixture', signal)).rejects.toMatchObject({
+    code: 'branch',
+  });
+  expect(transport).toHaveBeenCalledTimes(3);
+});
 
 it.each([
   ['https://user:example@github.com/acme/web.git?token=hidden#x', github],

@@ -20,12 +20,23 @@ import {
   withProviderDefault,
   withProviderName,
 } from '../domain/provider-accounts';
-import type { AccountProvider, RemoteConnections, RemoteDetails } from '../domain/remote';
+import type {
+  AccountProvider,
+  AzureReleaseQuery,
+  RemoteConnections,
+  RemoteDetails,
+} from '../domain/remote';
 import { isLocal } from './api';
-import { deploymentConfigSchema } from './deployments';
-import { editConnections, getConnections, isAllowedEndpoint } from './remote-connections';
-import { branchSchema, localRemote, parseRemote, shaSchema } from './remote-git';
-import { refreshRemotes } from './remote-sync';
+import { azureReleaseOptions } from './azure-releases';
+import { azureReleaseProject, deploymentConfigSchema } from './deployments';
+import {
+  editConnections,
+  getConnections,
+  isAllowedEndpoint,
+  readRemoteToken,
+} from './remote-connections';
+import { branchSchema, localRemote, parseRemote, RemoteGitError, shaSchema } from './remote-git';
+import { pinRemoteBranch, refreshRemotes } from './remote-sync';
 
 // Origin suggestions are sanitized separately. Reject credentials, query strings
 // and fragments in manually entered URLs before storing the canonical remote.
@@ -40,10 +51,11 @@ const config = z
     url: repositoryUrl,
     branch: branchSchema.nullable(),
     commit: shaSchema.nullable(),
+    trackBranch: z.boolean().optional(),
     pr: z.int().positive().optional(),
     deployment: deploymentConfigSchema,
   })
-  .refine((value) => value.pr || value.commit);
+  .refine((value) => (value.trackBranch ? value.branch && !value.pr : value.pr || value.commit));
 const taskId = z.uuid();
 const id = z.uuid();
 const githubOwner = z.string().transform(normalizeGitHubOwner).pipe(z.string()).nullable();
@@ -68,6 +80,11 @@ const displayName = (valid: (value: string) => boolean) =>
     .nullable();
 const requestSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('connections') }),
+  azureReleaseProject.extend({
+    action: z.literal('azureReleaseOptions'),
+    definitionId: z.int().positive().optional(),
+    azureAccount: providerAccount('azure'),
+  }),
   z.strictObject({ action: z.literal('setGithubDefault'), owner: githubOwner }),
   z.strictObject({
     action: z.literal('renameGithub'),
@@ -102,21 +119,82 @@ const requestSchema = z.discriminatedUnion('action', [
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });
 const fail = (status: number, error: string) => json({ error }, status);
+type Configure = Extract<z.infer<typeof requestSchema>, { action: 'configure' }>;
+
+async function releaseOptions(query: AzureReleaseQuery, signal: AbortSignal) {
+  try {
+    const token = await readRemoteToken(
+      'azure',
+      query.organization,
+      query.azureAccount ?? undefined,
+    );
+    if (!token) return fail(400, 'Choose an Azure DevOps account to load release pipelines.');
+    const options = await azureReleaseOptions(
+      query,
+      token,
+      AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    );
+    return json(options);
+  } catch (error) {
+    if (error instanceof ProviderAccountUnavailableError) return fail(400, error.message);
+    return fail(
+      502,
+      'Could not load Azure DevOps Releases. Check the organization, project and Releases read access.',
+    );
+  }
+}
+
+async function pinBranch(db: Tracker, action: Configure, signal: AbortSignal) {
+  const { config, id, taskId } = action;
+  const mapping = () => db.remoteMappings(taskId).find(({ remote }) => remote.id === id)?.remote;
+  const before = mapping();
+  // Edits can preserve a previously resolved pin. Only the server can create one.
+  if (config.commit) {
+    const saved = before?.state.config;
+    if (
+      !saved?.trackBranch ||
+      saved.url !== config.url ||
+      saved.branch !== config.branch ||
+      saved.commit !== config.commit
+    )
+      return fail(400, 'Use the latest tip to pin this branch.');
+    return;
+  }
+  const github = githubRepositoryOwner(config.url);
+  const choice = github ? action.githubAccount : action.azureAccount;
+  const account =
+    choice === undefined
+      ? github
+        ? db.githubAccount(id)
+        : db.providerAccounts(id).azure
+      : (choice ?? undefined);
+  try {
+    config.commit = await pinRemoteBranch(config.url, config.branch!, account, signal);
+    signal.throwIfAborted();
+  } catch (error) {
+    if (
+      error instanceof RemoteGitError ||
+      error instanceof GitHubAccountUnavailableError ||
+      error instanceof ProviderAccountUnavailableError
+    )
+      return fail(400, error.message);
+    return fail(502, 'Could not pin this branch. Check the Git connection and try again.');
+  }
+  if (db.repository(id)?.taskId !== taskId || mapping()?.version !== before?.version)
+    return fail(409, 'Tracking changed while checking the branch. Refresh and try again.');
+}
 
 // Omitted fields keep their folder preferences. Validate only the providers
 // used by this mapping, before changing any of the shared preferences.
-function checkAccounts(
-  db: Tracker,
-  action: Extract<z.infer<typeof requestSchema>, { action: 'configure' }>,
-) {
+function checkAccounts(db: Tracker, action: Configure) {
   const { id, config, githubAccount, azureAccount, vercelAccount } = action;
   const github = githubRepositoryOwner(config.url);
-  const azure = azureOrganization(config.url);
+  const azure = azureOrganization(config.url) || config.deployment.provider === 'azure-releases';
   const vercel = config.deployment.provider === 'vercel';
   if (!github && githubAccount !== undefined)
     return fail(400, 'Project GitHub accounts require a GitHub repository.');
   if (!azure && azureAccount !== undefined)
-    return fail(400, 'Project Azure DevOps accounts require an Azure DevOps repository.');
+    return fail(400, 'Project Azure DevOps accounts require Azure Repos or Azure DevOps Releases.');
   if (!vercel && vercelAccount !== undefined)
     return fail(400, 'Project Vercel accounts require Vercel verification.');
 
@@ -184,6 +262,8 @@ export async function remote(req: Request) {
     return fail(415, 'Expected JSON.');
   const body = await req.json().catch(() => null);
   const input = requestSchema.safeParse(body);
+  if (!input.success && body?.action === 'azureReleaseOptions')
+    return fail(400, 'Check the Azure DevOps organization, project, pipeline and account.');
   if (!input.success && body?.action === 'setGithubDefault')
     return fail(400, 'Choose a configured GitHub account.');
   if (!input.success && body?.action === 'renameGithub')
@@ -195,12 +275,16 @@ export async function remote(req: Request) {
   if (!input.success)
     return fail(
       400,
-      'Check the repository URL, PR number or full commit SHA and production settings.',
+      'Check the repository URL, branch, PR number or full commit SHA and production settings.',
     );
   const action = input.data;
   try {
     req.signal.throwIfAborted();
     if (action.action === 'connections') return json({ connections: getConnections() });
+    if (action.action === 'azureReleaseOptions') {
+      const { organization, project, definitionId, azureAccount } = action;
+      return releaseOptions({ organization, project, definitionId, azureAccount }, req.signal);
+    }
     if (action.action === 'renameProvider' || action.action === 'setProviderDefault') {
       const { provider } = action;
       const owner = action.owner === null ? null : normalizeProviderOwner(provider, action.owner);
@@ -237,6 +321,10 @@ export async function remote(req: Request) {
           if (invalid) return invalid;
           if (deployment.provider === 'custom' && !isAllowedEndpoint(deployment.endpoint))
             return fail(400, 'Allow this production endpoint in your connection settings first.');
+          if (action.config.trackBranch) {
+            const failed = await pinBranch(db, action, req.signal);
+            if (failed) return failed;
+          }
           await refreshRemotes(db, [
             db.configureRemote(action.id, action.config, action.githubAccount, {
               azure: action.azureAccount,

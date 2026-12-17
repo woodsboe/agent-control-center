@@ -2,6 +2,7 @@ import { ExternalLink } from 'lucide-react';
 import { Badge, Button, type BadgeTone } from '@/components/ui';
 import {
   remoteStaleMs,
+  type AzureReleaseEvidence,
   type GitHubAccess,
   type Provider,
   type ProviderAccess,
@@ -37,14 +38,18 @@ function expired(checkedAt: number | undefined, now: number) {
   return checkedAt == null || now - checkedAt >= remoteStaleMs;
 }
 
+function expiredSummary(summary: ProductionSummary, now: number) {
+  return (summary.live > 0 || summary.status === 'deployed') && expired(summary.checkedAt, now);
+}
+
 export function productionLabel(summary: ProductionSummary, now: number) {
-  if (summary.live && expired(summary.checkedAt, now)) return 'Production unverified';
+  if (expiredSummary(summary, now)) return 'Production unverified';
   if (summary.status === 'partial') return summary.live + '/' + summary.total + ' live';
   return 'Production · ' + states[summary.status][0];
 }
 
 export function ProductionStatus({ summary, now }: { summary: ProductionSummary; now: number }) {
-  const stale = summary.live > 0 && expired(summary.checkedAt, now);
+  const stale = expiredSummary(summary, now);
   const status = stale ? 'unknown' : summary.status;
   return (
     <div className={s.panel}>
@@ -57,12 +62,14 @@ export function ProductionStatus({ summary, now }: { summary: ProductionSummary;
           ? 'Verification expired. Refresh to check the current release.'
           : status === 'excluded'
             ? 'No production deployment required.'
-            : summary.live +
-              ' of ' +
-              summary.total +
-              (summary.total === 1 ? ' service' : ' services') +
-              ' live' +
-              (status === 'unknown' ? ' · Verification incomplete' : '')}
+            : status === 'deployed'
+              ? 'Production deployment verified. Serving status unconfirmed.'
+              : summary.live +
+                ' of ' +
+                summary.total +
+                (summary.total === 1 ? ' service' : ' services') +
+                ' live' +
+                (status === 'unknown' ? ' · Verification incomplete' : '')}
       </div>
     </div>
   );
@@ -77,6 +84,7 @@ const reviews = {
 const prStates = { draft: 'Draft', open: 'Open', merged: 'Merged', closed: 'Closed' };
 const providers = {
   vercel: 'Vercel',
+  'azure-releases': 'Azure DevOps Releases',
   custom: 'Version endpoint',
   none: 'Git only',
   unconfigured: 'Unconfigured',
@@ -90,6 +98,57 @@ function Link({ url, children }: { url: string; children: string }) {
   );
 }
 
+function ReleaseEnvironments({ evidence, now }: { evidence: AzureReleaseEvidence; now: number }) {
+  return (
+    <div className={s.grid}>
+      <strong>{evidence.pipeline}</strong>
+      {evidence.environments.map((env) => (
+        <section key={env.id} aria-label={env.name} className={s.group}>
+          <div className={s.heading}>
+            <span>{env.name}</span>
+            {env.status === 'released' ? (
+              <Badge dot tone="success">
+                Released
+              </Badge>
+            ) : (
+              <Status status={env.status} />
+            )}
+          </div>
+          {(env.releaseUrl || env.buildUrl) && (
+            <div className={s.links}>
+              {env.releaseUrl && <Link url={env.releaseUrl}>{env.releaseName || 'Release'}</Link>}
+              {env.buildUrl && (
+                <Link url={env.buildUrl}>
+                  {env.buildNumber ? 'Build ' + env.buildNumber : 'Build'}
+                </Link>
+              )}
+            </div>
+          )}
+          {env.sha && (
+            <div className={s.small}>
+              {env.branch && env.branch + ' · '}
+              <code title={env.sha}>{env.sha.slice(0, 7)}</code>
+              {env.deployedAt && (
+                <>
+                  {' '}
+                  · <TimeAgo time={env.deployedAt} now={now} />
+                  {now - env.deployedAt >= 60000 && ' ago'}
+                </>
+              )}
+            </div>
+          )}
+          {env.detail ? (
+            <span className={s.small}>{env.detail}</span>
+          ) : (
+            env.status === 'pending' &&
+            !env.sha && <span className={s.small}>No matching release yet.</span>
+          )}
+        </section>
+      ))}
+    </div>
+  );
+}
+
 const matches = { github: 'Owner account', azure: 'Organization account', vercel: 'Team account' };
 const providerNames = { github: 'GitHub', azure: 'Azure DevOps', vercel: 'Vercel' };
 
@@ -97,10 +156,12 @@ export function AccountLine({
   provider,
   access,
   preview = false,
+  release = false,
 }: {
   provider: Provider;
   access?: GitHubAccess | ProviderAccess;
   preview?: boolean;
+  release?: boolean;
 }) {
   if (!access) return null;
   if (!('owner' in access)) {
@@ -130,6 +191,7 @@ export function AccountLine({
   return (
     <span className={access.unavailable ? s.error : s.small}>
       {preview && 'Next check · '}
+      {release && 'Azure DevOps · '}
       {provider === 'vercel' && 'Vercel · '}
       {source} · {access.name && access.name + ' · '}
       {identity}
@@ -158,6 +220,7 @@ export function RemoteEvidence({
   const status = excluded ? 'excluded' : stale ? 'unknown' : (deployment?.status ?? 'unknown');
   const release = deployment?.releaseSha;
   const tracked = deployment?.targetSha ?? pr?.mergeCommit ?? pr?.head ?? config.commit;
+  const azure = config.deployment.provider === 'azure-releases';
   return (
     <div className={s.panel}>
       <div className={s.heading}>
@@ -182,6 +245,11 @@ export function RemoteEvidence({
           <Link url={pr.url}>{'PR #' + pr.number + ' · ' + prStates[pr.state]}</Link>
           <span className={s.review}>{reviews[pr.review]}</span>
         </div>
+      ) : config.trackBranch ? (
+        <code title={config.commit ?? undefined}>
+          Branch · {config.branch}
+          {config.commit && ' · ' + config.commit.slice(0, 7)}
+        </code>
       ) : (
         <div className={s.small}>
           {config.pr
@@ -195,24 +263,45 @@ export function RemoteEvidence({
                   : 'Tracking a specific commit'}
         </div>
       )}
-      {tracked && <code title={tracked}>Tracked · {tracked.slice(0, 7)}</code>}
+      {tracked && !config.trackBranch && (
+        <code title={tracked}>Tracked · {tracked.slice(0, 7)}</code>
+      )}
       {git?.ci && !git.ambiguous && (
         <Link url={git.ci.url}>
           {'Latest ' + (provider === 'GitHub' ? 'workflow' : 'pipeline') + ' · ' + git.ci.state}
         </Link>
       )}
       <div className={s.heading}>
-        <Status status={status} />
+        {azure && status === 'deployed' ? (
+          <Badge dot tone="success">
+            Deployed
+          </Badge>
+        ) : (
+          <Status status={status} />
+        )}
         <span className={s.small} title={!stale ? release : undefined}>
           {providers[config.deployment.provider]}
-          {!stale && release && ' · ' + release.slice(0, 7)}
+          {!azure && !stale && release && ' · ' + release.slice(0, 7)}
         </span>
       </div>
       {config.deployment.provider === 'vercel' && (
         <AccountLine provider="vercel" access={state.vercelAccess} />
       )}
-      {!stale && deployment && <span className={s.small}>{deployment.detail}</span>}
-      {!stale && (deployment?.productionUrl || deployment?.deploymentUrl) && (
+      {azure && <AccountLine provider="azure" release access={state.azureReleaseAccess} />}
+      {!stale &&
+        deployment &&
+        (azure && deployment.azureRelease ? (
+          <ReleaseEnvironments evidence={deployment.azureRelease} now={now} />
+        ) : (
+          <span className={s.small}>
+            {azure && (pr?.state === 'draft' || pr?.state === 'open')
+              ? 'Waiting for the PR to merge. To check a branch build now, choose Branch snapshot.'
+              : azure && pr?.state === 'closed'
+                ? 'This PR was closed without merging. Choose a branch snapshot or specific commit to check a build.'
+                : deployment.detail}
+          </span>
+        ))}
+      {!azure && !stale && (deployment?.productionUrl || deployment?.deploymentUrl) && (
         <div className={s.links}>
           {deployment.productionUrl && <Link url={deployment.productionUrl}>Production site</Link>}
           {deployment.deploymentUrl && (
@@ -223,7 +312,7 @@ export function RemoteEvidence({
         </div>
       )}
       <div className={s.small}>
-        {!stale && deployment?.deployedAt && (
+        {!azure && !stale && deployment?.deployedAt && (
           <>
             Deployed <TimeAgo time={deployment.deployedAt} now={now} />
             {now - deployment.deployedAt >= 60000 && ' ago'} ·{' '}

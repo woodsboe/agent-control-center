@@ -18,7 +18,46 @@ export type RemoteGit = {
   ambiguous?: boolean;
 };
 
+export type AzureReleaseConfig = {
+  provider: 'azure-releases';
+  organization: string;
+  project: string;
+  definitionId: number;
+  artifactAlias: string;
+  productionEnvironmentId: number;
+};
+export type AzureReleaseQuery = {
+  organization: string;
+  project: string;
+  definitionId?: number;
+  azureAccount?: ProviderAccount | null;
+};
+export type AzureReleaseOptions = {
+  pipelines?: { id: number; name: string }[];
+  environments?: { id: number; name: string }[];
+  artifacts?: string[];
+};
+export type AzureEnvironment = {
+  id: number;
+  name: string;
+  status: 'released' | 'pending' | 'deploying' | 'failed' | 'unknown' | 'rolled_back';
+  releaseName?: string;
+  lastReleased?: string;
+  releaseUrl?: string;
+  buildNumber?: string;
+  buildUrl?: string;
+  sha?: string;
+  branch?: string;
+  deployedAt?: number;
+  detail?: string;
+};
+export type AzureReleaseEvidence = {
+  pipeline: string;
+  environments: AzureEnvironment[];
+};
+
 export type DeploymentConfig =
+  | AzureReleaseConfig
   | { provider: 'vercel'; projectId: string; domain: string; teamId?: string }
   | { provider: 'custom'; endpoint: string }
   | { provider: 'none' }
@@ -43,6 +82,7 @@ export type DeploymentEvidence = {
   deployedAt?: number;
   productionUrl?: string;
   deploymentUrl?: string;
+  azureRelease?: AzureReleaseEvidence;
   detail: string;
 };
 
@@ -57,6 +97,8 @@ export type RemoteConfig = {
   url: string;
   branch: string | null;
   commit: string | null;
+  // Resolve the remote branch on save, then keep checking that exact revision.
+  trackBranch?: boolean;
   pr?: number;
   deployment: DeploymentConfig;
 };
@@ -84,6 +126,7 @@ export type RemoteState = {
   azureAccount?: ProviderAccount;
   vercelAccount?: ProviderAccount;
   azureAccess?: ProviderAccess;
+  azureReleaseAccess?: ProviderAccess;
   vercelAccess?: ProviderAccess;
   suggestion?: GitRemote;
   config?: RemoteConfig;
@@ -117,6 +160,7 @@ export type RemoteAction =
   | { action: 'remove'; id: string };
 
 export type RemoteClient = {
+  azureReleaseOptions(query: AzureReleaseQuery, signal: AbortSignal): Promise<AzureReleaseOptions>;
   request(taskId: string, change: RemoteAction, signal: AbortSignal): Promise<RemoteDetails>;
   connections(signal: AbortSignal): Promise<RemoteConnections>;
   renameGithub(owner: string | null, name: string | null): Promise<RemoteConnections>;

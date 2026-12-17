@@ -3,12 +3,12 @@
 ## Track an assignment
 
 1. Open **Git & deployments** and link each local repository or worktree. Label checkouts by role, such as Frontend and Backend.
-2. Choose **Track remote**. Review the suggested origin or enter the HTTPS repository URL without credentials. Suggestions come from local Git configuration. Provider requests begin when you choose **Save and check**.
-3. Choose **Pull request** to follow a PR by number as it changes. Choose **Specific commit** to pin a full 40-character SHA. The optional source branch enables PR discovery. The pinned revision stays fixed when the checkout changes. Use **Edit → Use current checkout** to update it.
-4. Choose **Vercel** or **Version endpoint** for a deployed service. **Set up later** keeps the release unverified. Choose **No deployment required** only for work that needs no release, such as a documentation-only repository.
+2. Choose **Track remote**. Review the suggested origin or enter the HTTPS repository URL without credentials. Suggestions come from local Git configuration.
+3. Choose **Pull request** to follow a PR by number, **Branch snapshot** to pin the remote branch tip at save time or **Specific commit** to pin a full 40-character SHA. Editing a snapshot preserves its SHA unless you choose **Use latest tip**, change the branch or change the repository. For a specific commit, use **Edit → Use current checkout** to update the SHA.
+4. Choose [Azure DevOps Releases](#verify-azure-devops-releases), [Vercel](#verify-vercel) or [Version endpoint](#verify-an-https-version-endpoint) for a deployed service. **Set up later** keeps the release unverified. Choose **No deployment required** only for work that needs no release, such as a documentation-only repository.
 5. Choose **Save and check**. Repeat for each service. **Refresh** rechecks local Git and configured remotes. **Edit → Remove tracking** clears that checkout’s remote configuration and saved checks. Unlinking the checkout also clears them.
 
-Discovery requires an exact source branch and head SHA match. If the branch was reused, the match changes, or discovery is inconclusive, enter the PR number. A matched PR must merge before release verification can use its merge SHA. This supports squash merges. A pinned commit without a matched PR can be checked directly.
+**Specific commit** uses the optional branch name to find a PR with the same source branch and head SHA. If the branch was reused, the match changes, or discovery is inconclusive, enter the PR number. A matched PR must merge before release verification can use its merge SHA. Choose **Pull request** for squash merges because the original branch tip may never appear in the target branch. **Branch snapshot** checks the pinned commit directly, even when the branch moves.
 
 Review status summarizes votes. Branch policies can impose other requirements. CI shows the latest matching GitHub Actions workflow or the most recent matching Azure pipeline among 100 recent repository builds. Optional checks may be absent when access is limited or no matching run is available.
 
@@ -16,11 +16,11 @@ Review status summarizes votes. Branch policies can impose other requirements. C
 
 Use **Settings → Connections** to see configured providers. Run the relevant commands from the dashboard project, with the same data directory as the running app. Enter each token at the hidden prompt. Keep tokens out of commands, URLs, chats and tracked files.
 
-| Provider              | Setup command                               | Access used                                                                                                                                                                                                                                                                                 |
-| --------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GitHub.com            | `pnpm remote setup github <owner>`          | Public repositories can use anonymous access. For private repositories or higher limits, grant read access to Contents, [Pull requests](https://docs.github.com/en/rest/pulls/pulls) and [Actions](https://docs.github.com/en/rest/actions/workflow-runs) for the selected repositories.    |
-| Azure DevOps Services | `pnpm remote setup azure <organization>`    | Use a PAT with [Code](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-requests?view=azure-devops-rest-7.1) and [Build](https://learn.microsoft.com/en-us/rest/api/azure/devops/build/builds/list?view=azure-devops-rest-7.1) read access to the project. |
-| Vercel                | `pnpm remote setup vercel <team-id-or-key>` | The token must be able to read the project’s production alias, deployments and rolling release information.                                                                                                                                                                                 |
+| Provider              | Setup command                               | Access used                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub.com            | `pnpm remote setup github <owner>`          | Public repositories can use anonymous access. For private repositories or higher limits, grant read access to Contents, [Pull requests](https://docs.github.com/en/rest/pulls/pulls) and [Actions](https://docs.github.com/en/rest/actions/workflow-runs) for the selected repositories.                                                                         |
+| Azure DevOps Services | `pnpm remote setup azure <organization>`    | Grant [Build](https://learn.microsoft.com/en-us/rest/api/azure/devops/build/builds/get?view=azure-devops-rest-7.1) read access. Add [Code](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-requests?view=azure-devops-rest-7.1) read for Azure Repos and [Release](#verify-azure-devops-releases) read for classic pipelines. |
+| Vercel                | `pnpm remote setup vercel <team-id-or-key>` | The token must be able to read the project’s production alias, deployments and rolling release information.                                                                                                                                                                                                                                                      |
 
 Setup verifies that macOS Keychain saved the complete token. **Configured** means the local connection was saved. **Save and check** tests provider access for the selected repository. Repeat setup to rotate a token. Use **Manage** for the exact setup and removal commands for each connection. Select **Refresh** after a change.
 
@@ -89,11 +89,35 @@ pnpm remote setup vercel personal
 
 **Change the default.** Each provider has its own **Make default** action. Existing tokens set up without an organization or key remain available as **Original token** and start as the default. Select **Make default** on the original token to restore it. With only named accounts, use **Clear default** to require an exact match or a project selection. Removing a named default restores the original token if present.
 
-**Choose per project.** In **Git & deployments → Edit** or **Track remote**, select an **Azure DevOps account** for an Azure repository. Choose **Vercel** for production verification to select a **Vercel account** independently of the Git host. **Save and check** applies each choice to the main project folder across assignments and linked worktrees. A separate clone keeps its own choices. Return either picker to **Automatic** to clear just that override.
+**Choose per project.** In **Git & deployments → Edit** or **Track remote**, select an **Azure DevOps account** for Azure Repos or Azure DevOps Releases. An explicit selection applies to both when used together. Choose **Vercel** for production verification to select a **Vercel account** independently of the Git host. **Save and check** applies each choice to the main project folder across assignments and linked worktrees. A separate clone keeps its own choices. Return either picker to **Automatic** to clear just that override.
 
-**Automatic matching.** Azure DevOps matches the organization in the repository URL, ignoring capitalization. Vercel matches the exact, case-sensitive **Team ID**. An unmatched project uses that provider’s default. A local Vercel key never replaces the team ID sent to Vercel. Without a match or default, connect or select an account to verify access. A removed explicit selection appears as **unavailable**. The dashboard never retries with a different token after an access failure.
+**Automatic matching.** Azure DevOps matches the organization in the repository URL for Git and the configured release organization for deployments, ignoring capitalization. Vercel matches the exact, case-sensitive **Team ID**. An unmatched project uses that provider’s default. A local Vercel key never replaces the team ID sent to Vercel. Without a match or default, connect or select an account to verify access. A removed explicit selection appears as **unavailable**. The dashboard never retries with a different token after an access failure.
 
-The repository card shows which account the next check will use beneath the Git link and the Vercel status. **Checked** refers to the previous verification. See the [account designs](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=71-9822) and [interactive examples](http://127.0.0.1:6006/?path=/story/patterns-provider-accounts--saved-accounts).
+The repository card shows which account the next check will use beneath the Git link and the deployment status. **Checked** refers to the previous verification. See the [account designs](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=71-9822) and [interactive examples](http://127.0.0.1:6006/?path=/story/patterns-provider-accounts--saved-accounts).
+
+## Verify Azure DevOps Releases
+
+Use this option for a **classic release pipeline** that deploys an Azure Pipelines build from GitHub or Azure Repos. YAML deployment jobs use a different model and are outside this check.
+
+1. [Connect Azure DevOps](#use-multiple-azure-devops-and-vercel-accounts) with a PAT that can read [Release](https://learn.microsoft.com/en-us/rest/api/azure/devops/release/deployments/list?view=azure-devops-rest-7.1) and [Build](https://learn.microsoft.com/en-us/rest/api/azure/devops/build/builds/get?view=azure-devops-rest-7.1) in the relevant projects. Add **Code → Read** for Azure Repos. For private GitHub repositories, keep the [GitHub connection](#use-multiple-github-owners) for PR and commit checks.
+2. In **Git & deployments → Track remote** or **Edit**, choose the revision to track. Under **Production verification**, choose **Azure DevOps Releases**.
+3. Enter the organization and project from the Azure DevOps release URL. For `https://dev.azure.com/example/Commerce/_release`, enter `example` and `Commerce`. If you saved the PAT under a different name, select that **Azure DevOps account** explicitly.
+4. Choose **Load pipelines** to read the project's [release definitions](https://learn.microsoft.com/en-us/rest/api/azure/devops/release/definitions/list?view=azure-devops-rest-7.1). Select the **Release pipeline**, the **Build artifact** produced from this repository and the **Production environment**. The production selection determines which environment counts toward the assignment summary.
+5. Choose **Save and check**. Open a release or build link on an environment row to inspect the evidence in Azure DevOps. Use **Refresh** after a promotion.
+
+Each row reflects the latest successful deployment and any relevant new attempt. For example, Integration can show **Released** while Preproduction is **Deploying** and Production is **Pending**.
+
+- **Released** means the latest successful deployment used a build from this repository whose source commit is the tracked commit or a descendant.
+- **Rolled back** means a previously verified deployment was replaced by a revision older than the tracked commit.
+- **Unknown** means the dashboard could not verify the deployment. Check project access, the build artifact and the source repository.
+
+A matching release in the selected production environment counts as **Deployed**. Use a [version endpoint](#verify-an-https-version-endpoint) to check which revision is serving requests.
+
+PR checks wait for the merge commit. To check a build of an unmerged branch, choose **Branch snapshot**. If GitHub reports that the repository or PR cannot be found, confirm the selected GitHub account can access that private repository. A successful Azure connection only verifies access to release and build data.
+
+The check uses the latest successful deployment, one preceding success when available and previous evidence for this revision. It does not search the full release archive. A pending result alone cannot rule out a historical deployment.
+
+See the [setup design](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=77-10095), [environment results](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=77-10425) and [interactive examples](http://127.0.0.1:6006/?path=/story/patterns-azure-devops-releases--released).
 
 ## Verify Vercel
 

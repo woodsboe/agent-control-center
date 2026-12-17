@@ -23,6 +23,14 @@ const domain = 'store.example.com';
 const endpoint = 'https://' + domain + '/version.json';
 const vercel = { provider: 'vercel', projectId, domain, teamId } as const;
 const custom = { provider: 'custom', endpoint } as const;
+const azureRelease = {
+  provider: 'azure-releases',
+  organization: 'Acme',
+  project: 'Store App',
+  definitionId: 7,
+  productionEnvironmentId: 31,
+  artifactAlias: '_Web',
+} as const;
 const transport = vi.fn<typeof fetch>();
 const contains = vi.fn<(ancestor: string, head: string) => Promise<boolean | undefined>>();
 const defaults = {
@@ -98,7 +106,7 @@ it('skips provider requests when unconfigured, excluded or waiting for the merge
     ['none', 'excluded'],
   ] as const)
     expect((await verifyDeployment({ ...defaults, config: { provider } })).status).toBe(status);
-  for (const config of [custom, vercel])
+  for (const config of [custom, vercel, azureRelease])
     expect((await verifyDeployment({ ...defaults, config, targetSha: undefined })).status).toBe(
       'pending',
     );
@@ -107,6 +115,70 @@ it('skips provider requests when unconfigured, excluded or waiting for the merge
   );
   expect(transport).not.toHaveBeenCalled();
   expect(mocks.get).not.toHaveBeenCalled();
+});
+
+describe('Azure DevOps Releases', () => {
+  it('rejects invalid mappings and missing credentials before fetching', async () => {
+    for (const invalid of [
+      { organization: '../other' },
+      { project: '..' },
+      { project: 'Store/other' },
+      { definitionId: 0 },
+      { productionEnvironmentId: -1 },
+      { artifactAlias: '' },
+      { artifactAlias: 'bad\nname' },
+      { token: 'private' },
+    ])
+      expect(deploymentConfigSchema.safeParse({ ...azureRelease, ...invalid }).success).toBe(false);
+    await expect(
+      verifyDeployment({ ...defaults, config: azureRelease, token: undefined }),
+    ).rejects.toThrow(/Connect Azure DevOps/);
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it('checks each environment independently and sanitizes failed provider reads', async () => {
+    const environments = [
+      { id: 30, name: 'Test' },
+      { id: 31, name: 'Production' },
+    ];
+    respond(
+      {
+        id: 7,
+        name: 'Store',
+        environments,
+        artifacts: [
+          {
+            type: 'Build',
+            alias: '_Web',
+            definitionReference: {
+              definition: { id: '10' },
+              project: { id: 'd935ab6d-e5a7-42c9-948a-3bd114760f86' },
+            },
+          },
+        ],
+      },
+      { value: [] },
+      { value: [] },
+    );
+    const input = { ...defaults, config: azureRelease };
+    expect(await verifyDeployment(input)).toMatchObject({
+      targetSha,
+      checkedAt: expect.any(Number),
+      status: 'pending',
+      azureRelease: {
+        pipeline: 'Store',
+        environments: environments.map((e) => ({ ...e, status: 'pending' })),
+      },
+    });
+    expect(String(transport.mock.calls[0][0])).toContain(
+      'vsrm.dev.azure.com/acme/Store%20App/_apis/release/definitions/7',
+    );
+    expect(contains).not.toHaveBeenCalled();
+    transport.mockRejectedValueOnce(new Error('private response body'));
+    await expect(verifyDeployment(input)).rejects.toThrow(
+      /^Could not verify Azure DevOps Releases\.[^.]*\.$/,
+    );
+  });
 });
 
 describe('Vercel', () => {

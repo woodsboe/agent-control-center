@@ -30,7 +30,12 @@ export function displayRemote(state: SavedRemote['state'], now: number): RemoteS
     stale: !!checkedAt,
     deployment:
       deployment && config.deployment.provider !== 'none'
-        ? { ...deployment, status: 'unknown', detail: 'Refresh to verify the current release.' }
+        ? {
+            checkedAt: deployment.checkedAt,
+            targetSha: deployment.targetSha,
+            status: 'unknown',
+            detail: 'Refresh to verify the current release.',
+          }
         : deployment,
   };
 }
@@ -53,7 +58,7 @@ type Mapping = ReturnType<typeof mappings>[number];
 export function productionSummary(rows: Mapping[], repositoryCount: number, now: number) {
   if (!rows.length) return;
   const services = new Map<string, DeploymentStatus[]>();
-  let oldestLive: number | undefined;
+  let oldestEvidence: number | undefined;
   for (const {
     remote: { state },
   } of rows) {
@@ -63,7 +68,15 @@ export function productionSummary(rows: Mapping[], repositoryCount: number, now:
         ? config.domain
         : config.provider === 'custom'
           ? config.endpoint
-          : '';
+          : config.provider === 'azure-releases'
+            ? [
+                config.organization.toLowerCase(),
+                config.project.toLowerCase(),
+                config.definitionId,
+                config.artifactAlias,
+                config.productionEnvironmentId,
+              ]
+            : '';
     const key = JSON.stringify([url, config.provider, target]);
     const status =
       config.provider === 'none'
@@ -72,8 +85,8 @@ export function productionSummary(rows: Mapping[], repositoryCount: number, now:
     const group = services.get(key) ?? [];
     group.push(status);
     services.set(key, group);
-    if (status === 'live' && state.checkedAt)
-      oldestLive = Math.min(oldestLive ?? state.checkedAt, state.checkedAt);
+    if ((status === 'live' || status === 'deployed') && state.checkedAt)
+      oldestEvidence = Math.min(oldestEvidence ?? state.checkedAt, state.checkedAt);
   }
 
   // Worktrees of the same service count once. All their required revisions must be present.
@@ -86,7 +99,9 @@ export function productionSummary(rows: Mapping[], repositoryCount: number, now:
   const configured = new Set(rows.map((r) => r.mainPath));
   for (let i = configured.size; i < repositoryCount; i++) statuses.push('unknown');
   const summary = summarizeProduction(statuses);
-  return summary.live ? { ...summary, checkedAt: oldestLive } : summary;
+  return summary.live || summary.status === 'deployed'
+    ? { ...summary, checkedAt: oldestEvidence }
+    : summary;
 }
 
 export function productionByTask(db: Db, taskId?: string) {
@@ -136,6 +151,22 @@ export function remoteStore(db: Db) {
               .get();
             if (!link) throw new Error('Repository link not found.');
             const { mainPath } = link;
+            const githubChanged =
+              account !== undefined &&
+              account?.owner !==
+                tx
+                  .select({ owner: accounts.owner })
+                  .from(accounts)
+                  .where(eq(accounts.mainPath, mainPath))
+                  .get()?.owner;
+            const azureChanged =
+              selections.azure !== undefined &&
+              selections.azure?.owner !==
+                tx
+                  .select({ owner: providers.owner })
+                  .from(providers)
+                  .where(and(eq(providers.mainPath, mainPath), eq(providers.provider, 'azure')))
+                  .get()?.owner;
             if (account) {
               tx.insert(accounts)
                 .values({ mainPath, owner: account.owner })
@@ -163,13 +194,33 @@ export function remoteStore(db: Db) {
             }
             // An in-flight check with the old account must not overwrite a newer check.
             const siblings = tx
-              .select({ id: remotes.id })
+              .select({ id: remotes.id, state: remotes.state })
               .from(remotes)
               .innerJoin(repositoryLinks, eq(repositoryLinks.id, remotes.id))
               .where(eq(repositoryLinks.mainPath, mainPath))
               .all();
-            for (const row of siblings)
-              tx.update(remotes).set({ version: randomUUID() }).where(eq(remotes.id, row.id)).run();
+            for (const { id, state } of siblings) {
+              // A new release account may see different pipelines. Invalidate
+              // prior evidence on linked worktrees and let the next poll recheck.
+              const invalidate =
+                state.config.deployment.provider === 'azure-releases' &&
+                (azureChanged ||
+                  (githubChanged && state.config.url.startsWith('https://github.com/')));
+              tx.update(remotes)
+                .set({
+                  version: randomUUID(),
+                  state: invalidate
+                    ? {
+                        ...state,
+                        deployment: undefined,
+                        attemptedAt: undefined,
+                        error: 'Project account changed. Refresh to verify releases.',
+                      }
+                    : undefined,
+                })
+                .where(eq(remotes.id, id))
+                .run();
+            }
           }
           const current = tx.select().from(remotes).where(eq(remotes.id, id)).get();
           if (current && JSON.stringify(current.state.config) === JSON.stringify(config))

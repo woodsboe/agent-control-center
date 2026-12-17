@@ -769,3 +769,202 @@ test('choose independent Azure DevOps and Vercel accounts for one project folder
     unlinkSync(settings);
   }
 });
+
+test('check a GitHub PR and a branch snapshot across Azure release environments', async ({
+  page,
+}, testInfo) => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { inspectCheckout } = await import('../../packages/local/git');
+  const { withAccountAccess } = await import('../../src/domain/provider-accounts');
+  const root = process.env.ACC_TEST_DIR!;
+  const path = join(mkdtempSync(join(root, 'releases-')), 'shop');
+  const url = 'https://github.com/example/shop';
+  execFileSync('git', ['init', '-q', '-b', 'main', path]);
+  execFileSync('git', ['-C', path, 'remote', 'add', 'origin', url]);
+  const tracker = openTracker(root);
+  const { task_id } = tracker.callTool('register_task', {
+    title: 'Verify shop releases',
+    project: 'Commerce',
+  });
+  try {
+    const { id } = tracker.linkRepository(task_id, await inspectCheckout(path))!;
+    const connections = {
+      github: false,
+      azure: false,
+      vercel: false,
+      endpoints: [],
+      azureOwners: ['org'],
+      azureNames: [{ owner: 'org', name: 'Studio North' }],
+    };
+    const azureAccount = { owner: 'org' };
+    const location = { organization: 'example', project: 'Commerce' };
+    const pipeline = { id: 17, name: 'Deploy shop' };
+    const environments = [
+      { id: 53, name: 'Integration' },
+      { id: 54, name: 'Preproduction' },
+      { id: 55, name: 'Production' },
+    ];
+    const deployment = {
+      provider: 'azure-releases',
+      ...location,
+      definitionId: pipeline.id,
+      artifactAlias: '_Shop',
+      productionEnvironmentId: 55,
+    };
+    const branch = 'release/summer';
+    const sha = '8b19c74'.padEnd(40, '1');
+    const releaseUrl = 'https://dev.azure.com/example/Commerce/_releaseProgress?releaseId=75';
+    const buildUrl = 'https://dev.azure.com/example/Commerce/_build/results?buildId=38';
+    const discovery: unknown[] = [];
+    const changes: unknown[] = [];
+    let state: import('../../src/domain/remote').RemoteState = {
+      suggestion: { provider: 'github', url },
+    };
+    // Keep provider traffic and credentials outside the browser test. The checkout
+    // and assignment use the same local API as a regular dashboard session.
+    await page.route('**/api/remote', async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.action === 'connections') return route.fulfill({ json: { connections } });
+      if (body.action === 'azureReleaseOptions') {
+        discovery.push(body);
+        return route.fulfill({
+          json: body.definitionId
+            ? { environments, artifacts: ['_API', '_Shop'] }
+            : { pipelines: [{ id: 2, name: 'Deploy API' }, pipeline] },
+        });
+      }
+      if (body.action === 'configure') {
+        changes.push(body);
+        const checkedAt = Date.now();
+        const released = {
+          releaseName: 'Release-75',
+          releaseUrl,
+          buildNumber: '20261215.1',
+          buildUrl,
+          sha,
+          deployedAt: checkedAt - 60_000,
+        };
+        state = {
+          config: body.config.trackBranch ? { ...body.config, commit: sha } : body.config,
+          azureAccount: body.azureAccount ?? state.azureAccount,
+          checkedAt,
+          git: body.config.pr
+            ? {
+                pr: {
+                  number: 284,
+                  url: url + '/pull/284',
+                  head: 'a'.repeat(40),
+                  state: 'merged',
+                  review: 'approved',
+                  mergeCommit: sha,
+                },
+              }
+            : { branchCommit: sha },
+          deployment: {
+            checkedAt,
+            targetSha: sha,
+            status: body.config.pr ? 'staging' : 'deployed',
+            detail: body.config.pr ? 'Waiting for production.' : 'Released to production.',
+            azureRelease: {
+              pipeline: pipeline.name,
+              environments: body.config.pr
+                ? [
+                    { ...environments[0], ...released, status: 'released' },
+                    { ...environments[1], status: 'deploying' },
+                    { ...environments[2], status: 'pending' },
+                  ]
+                : environments.map((env) => ({ ...env, ...released, status: 'released' })),
+            },
+          },
+        };
+      }
+      if (body.action === 'refresh')
+        state = { ...state, stale: true, error: 'Check release access.' };
+      return route.fulfill({
+        json: { remotes: { [id]: withAccountAccess(connections, state) } },
+      });
+    });
+
+    await page.goto('/');
+    await page.getByRole('button', { name: /Standalone.*Verify shop releases/ }).click();
+    const drawer = page.getByRole('dialog', { name: 'Assignment details' });
+    await drawer.getByRole('tab', { name: 'Git & deployments' }).click();
+    const card = drawer.getByRole('region', { name: 'shop', exact: true });
+    const button = (name: string | RegExp) => card.getByRole('button', { name });
+    const choose = async (label: RegExp, option: string) => {
+      await button(label).click();
+      await page.getByRole('option', { name: option, exact: true }).click();
+    };
+    await button('Track remote').click();
+    await choose(/Specific commit/, 'Pull request');
+    await card.getByRole('textbox', { name: 'Pull request number' }).fill('284');
+    await choose(/Production verification/, 'Azure DevOps Releases');
+    await card.getByRole('textbox', { name: /Organization/i }).fill(location.organization);
+    await card.getByRole('textbox', { name: /Project/i }).fill(location.project);
+    await choose(/Azure DevOps account/, 'Studio North · org');
+    await button('Load pipelines').click();
+    await choose(/Release pipeline/, pipeline.name);
+    await choose(/Build artifact/, '_Shop');
+    await expect(button('Save and check')).toBeDisabled();
+    await choose(/Production environment/, 'Production');
+    const options = { action: 'azureReleaseOptions', ...location, azureAccount };
+    expect(discovery).toEqual([options, { ...options, definitionId: pipeline.id }]);
+    await card.locator('form').screenshot({ path: testInfo.outputPath('azure-release-setup.png') });
+    await button('Save and check').click();
+    await expect(card.getByRole('link', { name: 'PR #284 · Merged' })).toBeVisible();
+    const request = { action: 'configure', taskId: task_id, id };
+    expect(changes[0]).toEqual({
+      ...request,
+      azureAccount,
+      config: { url, pr: 284, commit: null, branch: null, deployment },
+    });
+    await expect(
+      card.getByText('Azure DevOps · Project account · Studio North · org'),
+    ).toBeVisible();
+    const environment = (name: string) => card.getByRole('region', { name, exact: true });
+    const integration = environment('Integration');
+    await expect(integration.getByText('Released', { exact: true })).toBeVisible();
+    await expect(integration.getByRole('link', { name: 'Release-75' })).toHaveAttribute(
+      'href',
+      releaseUrl,
+    );
+    await expect(integration.getByRole('link', { name: 'Build 20261215.1' })).toHaveAttribute(
+      'href',
+      buildUrl,
+    );
+    await expect(environment('Preproduction')).toContainText('Deploying');
+    await expect(environment('Production')).toContainText('Pending');
+    await expect(card.getByText('Live', { exact: true })).toHaveCount(0);
+    await card.screenshot({ path: testInfo.outputPath('azure-release-pr.png') });
+
+    await button(/^Edit$/).click();
+    await expect(button(/Azure DevOps account/)).toHaveText('Studio North · org');
+    await choose(/Pull request/, 'Branch snapshot');
+    await card.getByRole('textbox', { name: /Branch/ }).fill(branch);
+    await button('Save and check').click();
+    await expect(card.getByText(/Branch · release\/summer · 8b19c74/)).toBeVisible();
+    await expect(environment('Production')).toContainText('Released');
+    await expect(card.getByText('Deployed', { exact: true })).toBeVisible();
+    await expect(card.getByText('Live', { exact: true })).toHaveCount(0);
+    expect(changes[1]).toEqual({
+      ...request,
+      config: { url, branch, commit: null, trackBranch: true, deployment },
+    });
+    await page.setViewportSize({ width: 360, height: 800 });
+    expect(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await card.screenshot({ path: testInfo.outputPath('azure-release-branch-mobile.png') });
+    await button(/^Edit$/).click();
+    await expect(card.getByText(/Pinned to 8b19c74/)).toBeVisible();
+    await button('Use latest tip').click();
+    await expect(card.getByText(/Saving pins the latest remote commit/)).toBeVisible();
+    await button(/^Cancel$/).click();
+    await drawer.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(card.getByRole('alert')).toContainText('Check release access.');
+    await expect(card.getByText('Released', { exact: true })).toHaveCount(0);
+    await expect(card.getByRole('link', { name: 'Release-75' })).toHaveCount(0);
+  } finally {
+    tracker.close();
+  }
+});

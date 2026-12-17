@@ -34,6 +34,8 @@ async function connectionSettings(body: object, signal?: AbortSignal) {
 
 export const repositoryClient: RepositoryClient = {
   remote: {
+    azureReleaseOptions: (query, signal) =>
+      request({ action: 'azureReleaseOptions', ...query }, signal, '/api/remote'),
     request: (taskId, change, signal) => request({ taskId, ...change }, signal, '/api/remote'),
     connections: (signal) => connectionSettings({ action: 'connections' }, signal),
     renameGithub: (owner, name) => connectionSettings({ action: 'renameGithub', owner, name }),

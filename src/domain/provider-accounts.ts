@@ -48,6 +48,10 @@ export function withAccountAccess(
     azureAccess: organization
       ? providerAccess(settings, 'azure', organization, state.azureAccount)
       : undefined,
+    azureReleaseAccess:
+      deployment?.provider === 'azure-releases'
+        ? providerAccess(settings, 'azure', deployment.organization, state.azureAccount)
+        : undefined,
     vercelAccess:
       deployment?.provider === 'vercel'
         ? providerAccess(settings, 'vercel', deployment.teamId, state.vercelAccount)
