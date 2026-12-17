@@ -30,7 +30,7 @@ test('walk from an empty dashboard to parallel live assignments and back to the 
           sessionId: session.threadId,
           agentId: session.parentId ? 'test' : undefined,
           agentType: session.name,
-          cwd: task.project,
+          cwd: '/example/' + task.project,
           at: session.updatedAt,
         });
         if (r.stage === 'awaiting_approval')
@@ -966,5 +966,139 @@ test('check a GitHub PR and a branch snapshot across Azure release environments'
     await expect(card.getByRole('link', { name: 'Release-75' })).toHaveCount(0);
   } finally {
     tracker.close();
+  }
+});
+
+test('manage projects without losing session or assignment history', async ({ page }, testInfo) => {
+  const db = openTracker(process.env.ACC_TEST_DIR!);
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const manage = button('Manage projects');
+  const menu = async (project: string, action: string) => {
+    await button('Project actions for ' + project).click();
+    await page.getByRole('menuitem', { name: action, exact: true }).click();
+  };
+  const nav = page.getByRole('navigation', { name: 'Projects' });
+  const field = page.getByRole('textbox', { name: 'Project name' });
+  const select = async (label: RegExp, option: string) => {
+    await page.getByRole('button', { name: label }).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  const assignExample = /Assign \/example\/src/;
+  const exampleFolder = page.getByRole('button', { name: assignExample });
+  const anotherFolder = page.getByRole('button', { name: /Assign \/another\/src/ });
+  const session = (cwd: string) => {
+    const sessionId = randomUUID();
+    db.recordHook({
+      id: randomUUID(),
+      sessionId,
+      cwd,
+      event: 'SessionStart',
+      at: Date.now(),
+    });
+    return 'Codex · ' + sessionId.slice(-6);
+  };
+  try {
+    db.callTool('register_task', { title: 'Original assignment', project: 'studio-tools' });
+    const memories = session('/example/memories');
+    const exampleAgent = session('/example/src');
+    const anotherAgent = session('/another/src');
+    await page.goto('/');
+    await expect(button('studio-tools')).toBeVisible();
+    await expect(nav.getByText('memories')).toHaveCount(0);
+    await expect(nav.getByText('src')).toHaveCount(0);
+    await manage.click();
+    await expect(page.getByRole('heading', { name: 'Manage projects' })).toBeVisible();
+    await button('New project').click();
+    await field.fill('Studio');
+    await field.press('Enter');
+    await expect(button('Hide Studio')).toBeVisible();
+    await select(assignExample, 'studio-tools');
+    await expect(nav.getByTitle('/example/src')).toHaveText('example/src');
+    await expect(nav.getByTitle('/another/src')).toHaveCount(0);
+    await expect(anotherFolder).toHaveText('Unassigned');
+    await menu('studio-tools', 'Rename');
+    await field.fill('Studio tools');
+    await button('Save changes').click();
+    await expect(button('Studio tools')).toBeVisible();
+    await menu('Studio tools', 'Merge into…');
+    await expect(button('Merge projects')).toBeDisabled();
+    await select(/Merge into/, 'Studio');
+    await page.getByRole('dialog').screenshot({ path: testInfo.outputPath('merge-projects.png') });
+    await button('Merge projects').click();
+    await expect(button('Studio tools')).toHaveCount(0);
+    await expect(exampleFolder).toHaveText('Studio');
+    await expect(anotherFolder).toHaveText('Unassigned');
+    await button('Project actions for Studio').click();
+    await expect(page.getByRole('menuitem', { name: 'Delete…' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await button('Hide Studio').click();
+    await expect(nav.getByText('Studio')).toHaveCount(0);
+    await page.reload();
+    await expect(manage).toBeVisible();
+    await expect(nav.getByText('Studio')).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: /Standalone.*Studio.*Original assignment/ }),
+    ).toBeVisible();
+    await manage.click();
+    await button('Show Studio').click();
+    await expect(button('Studio')).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('projects.png'), fullPage: true });
+    await button('Studio').click();
+    db.callTool('register_task', { title: 'Future assignment', project: 'studio-tools' });
+    await expect(
+      page.getByRole('button', { name: /Standalone.*Studio.*Future assignment/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: /Standalone.*Studio.*Original assignment/ }),
+    ).toBeVisible();
+    await button('Agents').click();
+    const grid = page.getByRole('grid', { name: 'Agent sessions' });
+    await expect(grid.getByText(exampleAgent)).toBeVisible();
+    await expect(grid.getByText(anotherAgent)).toHaveCount(0);
+    await expect(grid.getByText(memories)).toHaveCount(0);
+    // A folder match must not hide an agent's real assignment in a different project.
+    const linked = db.callTool('register_task', { title: 'Linked elsewhere', project: 'Library' });
+    db.recordHook({
+      id: randomUUID(),
+      sessionId: randomUUID(),
+      cwd: '/example/src',
+      event: 'PostToolUse',
+      receipt: linked.receipt,
+      at: Date.now(),
+    });
+    await expect(grid.getByRole('button', { name: 'Linked elsewhere' })).toBeVisible();
+    await expect(grid.getByText(exampleAgent)).toBeVisible();
+    await expect(grid.getByText(anotherAgent)).toHaveCount(0);
+    await button('Studio').click();
+    await expect(grid.getByText(anotherAgent)).toBeVisible();
+    await expect(grid.getByText(memories)).toBeVisible();
+    await button('Use dark mode').click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await button('Open navigation').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Manage projects' }).click();
+    await expect(page.getByRole('heading', { name: 'Manage projects' })).toBeVisible();
+    await expect(exampleFolder).toHaveText('Studio');
+    await expect(anotherFolder).toHaveText('Unassigned');
+    await page.screenshot({
+      path: testInfo.outputPath('projects-dark-mobile.png'),
+      fullPage: true,
+    });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+    await select(assignExample, 'Unassigned');
+    await expect(exampleFolder).toHaveText('Unassigned');
+    await button('New project').click();
+    await field.fill('Test empty');
+    await button('Create project').click();
+    await menu('Test empty', 'Delete…');
+    await expect(button('Cancel')).toBeFocused();
+    await button('Delete project').click();
+    await expect(button('Hide Test empty')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    db.close();
   }
 });

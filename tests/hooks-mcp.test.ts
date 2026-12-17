@@ -42,7 +42,7 @@ it('runs the installed CLI, MCP server and hooks in an isolated Codex home witho
         session_id: 'codex-session',
         turn_id: 'turn',
         hook_event_name: event,
-        cwd: '/private/hidden-value/workspace',
+        cwd: '/private/team/workspace',
         prompt: 'hidden-value',
         tool_input: { command: 'hidden-value' },
         last_assistant_message: 'hidden-value',
@@ -159,8 +159,20 @@ it('runs the installed CLI, MCP server and hooks in an isolated Codex home witho
       expect(snapshot.runs).toMatchObject([
         { id: run_id, taskId: assignment.id, sessionId: 'codex-session', stage: 'reviewing' },
       ]);
-      expect(snapshot.sessions).toMatchObject([{ state: 'idle', project: 'workspace' }]);
+      expect(snapshot.sessions).toMatchObject([
+        { state: 'idle', project: 'workspace', cwd: '/private/team/workspace' },
+      ]);
       expect(JSON.stringify(snapshot)).not.toContain('hidden-value');
+      const task = await client.callTool({
+        name: 'get_task',
+        arguments: { task_id: assignment.id },
+      });
+      const list = await client.callTool({ name: 'list_tasks', arguments: {} });
+      expect(task.isError).toBeFalsy();
+      expect(list.isError).toBeFalsy();
+      expect(JSON.stringify([task, list, snapshot.events, snapshot.attention])).not.toContain(
+        '/private/team',
+      );
     } finally {
       tracker.close();
     }

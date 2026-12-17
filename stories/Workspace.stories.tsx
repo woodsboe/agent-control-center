@@ -7,6 +7,7 @@ import { completeExample, example, referenceTime } from '@/design/example';
 import { figmaDesign } from '@/design/figma';
 import { exampleDeveloperTools } from '@/design/repositories';
 import { parseJiraReference } from '@/domain/jira-reference';
+import { applyProjectAction } from '@/domain/projects';
 import type { Assignment } from '@/domain/types';
 const data = example();
 function exampleIssue(input: string): Assignment {
@@ -46,6 +47,11 @@ function WorkspaceExample(props: WorkspaceProps) {
         await props.completeAssignment(id, updatedAt);
         setPreview((state) => completeExample(state, id));
       }}
+      updateProject={async (action, revision) => {
+        await props.updateProject(action, revision);
+        const projectSettings = applyProjectAction(preview, action);
+        setPreview((state) => ({ ...state, projectSettings }));
+      }}
     />
   );
 }
@@ -62,6 +68,7 @@ const meta = {
     toggleTheme: () => {},
     addIssue: async (input: string) => exampleIssue(input),
     completeAssignment: async () => {},
+    updateProject: async () => {},
   },
   render: function Preview(args) {
     const [{ theme }, set] = useGlobals();
@@ -296,6 +303,258 @@ export const Agents: Story = { args: { initialView: 'Agents' } };
 export const NeedsAttention: Story = { args: { initialView: 'Needs attention' } };
 export const Activity: Story = { args: { initialView: 'Activity' } };
 export const Settings: Story = { args: { initialView: 'Settings' } };
+
+const emptyData: WorkspaceProps['data'] = {
+  ...data,
+  assignments: [],
+  attention: [],
+  sessions: [],
+  runs: [],
+  deliverables: [],
+  events: [],
+};
+const projectArgs = {
+  initialView: 'Projects',
+  data: {
+    ...emptyData,
+    assignments: [
+      ...['Improve navigation', 'Add project filters', 'Review contrast', 'Update settings'].map(
+        (title, i) => ({
+          id: 'acc-' + i,
+          project: 'Agent Control Center',
+          title,
+          updatedAt: referenceTime,
+        }),
+      ),
+      ...data.assignments.filter((task) => task.project !== 'Verdo'),
+    ],
+    sessions: Object.entries({
+      memories: 2,
+      '/work/montana.episerver/src': 4,
+      '/work/montana.next': 8,
+      '/work/studio/src': 1,
+    }).flatMap(([folder, length]) =>
+      Array.from({ length }, (_, i) => {
+        const id = folder + '-' + i;
+        return {
+          ...data.sessions[0],
+          id,
+          threadId: id,
+          project: folder.slice(folder.lastIndexOf('/') + 1),
+          ...(folder.startsWith('/') && { cwd: folder }),
+          state: 'idle' as const,
+        };
+      }),
+    ),
+    projectSettings: {
+      revision: 1,
+      projects: [
+        {
+          name: 'Montana',
+          hidden: false,
+          aliases: [],
+          folders: ['/work/montana.episerver/src', '/work/montana.next'],
+        },
+        { name: 'Sandbox', hidden: true, aliases: [], folders: [] },
+      ],
+    },
+  },
+} satisfies Partial<WorkspaceProps>;
+
+async function openProjectAction(project: string, action: string, title: string) {
+  await userEvent.click(screen.getByRole('button', { name: 'Project actions for ' + project }));
+  await userEvent.click(await screen.findByRole('menuitem', { name: action }));
+  return within(await screen.findByRole('dialog', { name: title }));
+}
+
+async function startProject(name: string) {
+  await userEvent.click(screen.getByRole('button', { name: 'New project' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'New project' }));
+  const field = dialog.getByRole('textbox', { name: 'Project name' });
+  await waitFor(() => expect(field).toHaveFocus());
+  await userEvent.type(field, name);
+  return dialog;
+}
+
+export const ManageProjects: Story = {
+  args: projectArgs,
+  parameters: {
+    design: figmaDesign('ManageProjects'),
+    docs: {
+      description: {
+        story:
+          'Show or hide sidebar entries and assign session folders by full path. The two src folders can belong to different projects. Changes stay in this preview.',
+      },
+    },
+  },
+  play: async ({ canvas }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Show Sandbox' }));
+    await userEvent.click(await canvas.findByRole('button', { name: 'Hide Sandbox' }));
+    await expect(await canvas.findByRole('button', { name: 'Show Sandbox' })).toBeVisible();
+    await expect(canvas.getByText(/Path unavailable/)).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: /Assign memories/ })).not.toBeInTheDocument();
+    const folder = canvas.getByRole('button', { name: /Assign \/work\/studio\/src/ });
+    await expect(folder).toHaveTextContent('Unassigned');
+    for (const name of ['Personal', 'Unassigned']) {
+      await userEvent.click(folder);
+      await userEvent.click(await screen.findByRole('option', { name }));
+      await waitFor(() => expect(folder).toHaveTextContent(name));
+      await expect(
+        canvas.getByRole('button', { name: /Assign \/work\/montana\.episerver\/src/ }),
+      ).toHaveTextContent('Montana');
+    }
+    await expect(
+      canvas.getByRole('button', { name: /Assign \/work\/montana\.next/ }),
+    ).toHaveTextContent('Montana');
+  },
+};
+
+export const LegacyFolderRule: Story = {
+  args: {
+    ...projectArgs,
+    data: {
+      ...projectArgs.data,
+      projectSettings: {
+        ...projectArgs.data.projectSettings,
+        projects: projectArgs.data.projectSettings.projects.map((project) =>
+          project.name === 'Montana'
+            ? { ...project, folders: ['src', ...project.folders] }
+            : project,
+        ),
+      },
+    },
+  },
+  parameters: {
+    design: figmaDesign('LegacyFolderRule'),
+    docs: {
+      description: {
+        story:
+          'An old rule for src cannot identify a specific folder. Remove it without affecting full-path assignments.',
+      },
+    },
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole('button', { name: 'Remove old rule for src' })).toBeEnabled();
+    await expect(
+      canvas.getByRole('button', { name: /Assign \/work\/studio\/src/ }),
+    ).toHaveTextContent('Unassigned');
+  },
+};
+
+export const RemoveLegacyFolderRule: Story = {
+  args: LegacyFolderRule.args,
+  parameters: { design: figmaDesign('ManageProjects') },
+  play: async ({ canvas }) => {
+    const remove = canvas.getByRole('button', { name: 'Remove old rule for src' });
+    await userEvent.click(remove);
+    await waitFor(() => expect(remove).not.toBeInTheDocument());
+    await expect(
+      canvas.getByRole('button', { name: /Assign \/work\/montana\.episerver\/src/ }),
+    ).toHaveTextContent('Montana');
+    await expect(
+      canvas.getByRole('button', { name: /Assign \/work\/studio\/src/ }),
+    ).toHaveTextContent('Unassigned');
+  },
+};
+
+export const ProjectsMobile: Story = {
+  args: projectArgs,
+  globals: { viewport: { value: 'mobile1' }, theme: 'dark' },
+  parameters: { design: figmaDesign('ProjectsMobile') },
+};
+
+export const ProjectsEmpty: Story = {
+  args: { initialView: 'Projects', data: emptyData },
+  parameters: { design: figmaDesign('ProjectsEmpty') },
+  play: async ({ canvas }) => {
+    const create = await startProject('Studio');
+    await userEvent.click(create.getByRole('button', { name: 'Create project' }));
+    await expect(await canvas.findByRole('button', { name: 'Hide Studio' })).toBeVisible();
+    const remove = await openProjectAction('Studio', 'Delete…', 'Delete project?');
+    await userEvent.click(remove.getByRole('button', { name: 'Delete project' }));
+    await waitFor(() => expect(canvas.queryByText('Studio')).not.toBeInTheDocument());
+  },
+};
+
+export const ProjectActions: Story = {
+  args: projectArgs,
+  parameters: { design: figmaDesign('ProjectActions') },
+  play: async ({ canvas }) => {
+    const trigger = canvas.getByRole('button', { name: 'Project actions for Personal' });
+    await userEvent.click(trigger);
+    await screen.findByRole('menu');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(trigger).toHaveFocus());
+    await userEvent.keyboard('{Enter}');
+    await expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeVisible();
+    await expect(screen.getByRole('menuitem', { name: 'Delete…' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+  },
+};
+
+export const NewProject: Story = {
+  args: projectArgs,
+  parameters: { design: figmaDesign('NewProject') },
+  play: async () => {
+    const dialog = await startProject('Studio');
+    await expect(dialog.getByRole('button', { name: 'Create project' })).toBeEnabled();
+  },
+};
+
+export const RenameProject: Story = {
+  args: projectArgs,
+  parameters: { design: figmaDesign('RenameProject') },
+  play: async () => {
+    const dialog = await openProjectAction('Personal', 'Rename', 'Rename project');
+    const field = dialog.getByRole('textbox', { name: 'Project name' });
+    await expect(field).toHaveValue('Personal');
+    await userEvent.clear(field);
+    await userEvent.type(field, 'Personal work');
+    await expect(dialog.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+  },
+};
+
+export const MergeProjects: Story = {
+  args: projectArgs,
+  parameters: { design: figmaDesign('MergeProjects') },
+  play: async () => {
+    const dialog = await openProjectAction('Personal', 'Merge into…', 'Merge projects');
+    const target = dialog.getByRole('button', { name: /Merge into/ });
+    await userEvent.click(target);
+    await userEvent.click(await screen.findByRole('option', { name: 'Montana' }));
+    await expect(target).toHaveTextContent('Montana');
+    await expect(dialog.getByRole('button', { name: 'Merge projects' })).toBeEnabled();
+  },
+};
+
+export const DeleteProject: Story = {
+  args: projectArgs,
+  parameters: { design: figmaDesign('DeleteProject') },
+  play: async () => {
+    const dialog = await openProjectAction('Sandbox', 'Delete…', 'Delete project?');
+    await expect(dialog.getByRole('button', { name: 'Delete project' })).toBeEnabled();
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  },
+};
+
+export const DuplicateProjectName: Story = {
+  args: projectArgs,
+  parameters: { design: figmaDesign('DuplicateProjectName') },
+  play: async () => {
+    const dialog = await openProjectAction('Personal', 'Rename', 'Rename project');
+    const field = dialog.getByRole('textbox', { name: 'Project name' });
+    await userEvent.clear(field);
+    await userEvent.type(field, 'Montana');
+    await userEvent.keyboard('{Enter}');
+    await expect(await dialog.findByRole('alert')).toHaveTextContent(
+      'This name is already in use. Choose another name.',
+    );
+    await expect(dialog.getByRole('textbox', { name: 'Project name' })).toHaveValue('Montana');
+  },
+};
+
 export const Disconnected: Story = {
   args: {
     connected: false,
@@ -306,13 +565,7 @@ export const Disconnected: Story = {
 export const Empty: Story = {
   args: {
     data: {
-      ...data,
-      assignments: [],
-      attention: [],
-      sessions: [],
-      runs: [],
-      deliverables: [],
-      events: [],
+      ...emptyData,
       tracking: { ...data.tracking, mcpInstalled: false, hooksInstalled: false },
     },
   },

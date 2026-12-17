@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { and, desc, eq, isNull, lt, ne } from 'drizzle-orm';
 import type { Execution } from '../../src/domain/types';
+import { normalizedCwd } from './cwd';
 import type { Db } from './database';
 import { attention, events, projects, runs, sessions } from './schema';
 
@@ -111,15 +112,15 @@ export function recordHook(db: Db, input: HookEvent) {
   const [state, message] = lifecycle[event];
   const sessionId = agentId ? `${threadId}:${agentId}` : threadId;
   const previous = db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
-  const project = basename(input.cwd || '') || previous?.project || 'Local';
-  db.insert(projects).values({ name: project }).onConflictDoNothing().run();
   if (agentId) {
+    // A child's working directory says nothing about its parent.
+    db.insert(projects).values({ name: 'Local' }).onConflictDoNothing().run();
     db.insert(sessions)
       .values({
         id: threadId,
         threadId,
         name: 'Codex',
-        project,
+        project: 'Local',
         state: 'unknown',
         updatedAt: createdAt,
       })
@@ -159,6 +160,9 @@ export function recordHook(db: Db, input: HookEvent) {
     previous.state === 'unknown' ||
     (createdAt >= previous.updatedAt && !afterStop && !otherTurn);
   if (current) {
+    const cwd = normalizedCwd(input.cwd) ?? previous?.cwd ?? null;
+    const project = cwd ? basename(cwd).slice(0, 128) || 'Local' : (previous?.project ?? 'Local');
+    db.insert(projects).values({ name: project }).onConflictDoNothing().run();
     const row = {
       id: sessionId,
       threadId,
@@ -166,6 +170,7 @@ export function recordHook(db: Db, input: HookEvent) {
       turnId: event === 'SessionStart' ? null : (turnId ?? previous?.turnId ?? null),
       name: agentId ? input.agentType || previous?.name || 'Subagent' : 'Codex',
       project,
+      cwd,
       state,
       updatedAt: createdAt,
     };

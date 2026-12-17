@@ -1,3 +1,4 @@
+import { assignmentProject } from './projects';
 import type { AgentSession, Assignment, Run, Snapshot, Execution } from './types';
 export type Contribution = Run & { agent?: AgentSession };
 export interface Work extends Assignment {
@@ -22,7 +23,7 @@ export function collect(data: Snapshot): Work[] {
     return {
       ...task,
       title: task.jira?.summary || task.title,
-      project: task.jira?.project || task.project,
+      project: assignmentProject(task, data.projectSettings),
       contributions,
       agentCount: new Set(linked.map((run) => run.sessionId)).size,
       primaryRun: candidates.find((run) => run.stage !== 'completed') ?? candidates[0],

@@ -69,6 +69,7 @@ const migrations = [
      mainPath TEXT NOT NULL, provider TEXT NOT NULL CHECK (provider IN ('azure','vercel')),
      owner TEXT, PRIMARY KEY (mainPath, provider)
    );`,
+  `ALTER TABLE agent_sessions ADD COLUMN cwd TEXT;`,
 ];
 
 export type Db = BetterSQLite3Database;

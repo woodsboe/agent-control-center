@@ -4,6 +4,8 @@ import { I18nProvider } from 'react-aria-components';
 import { Workspace, Loading } from '@/components/patterns/workspace';
 import type { AddJiraIssue } from '@/components/patterns/add-jira-issue';
 import type { CompleteAssignment } from '@/components/patterns/assignment-completion';
+import type { UpdateProject } from '@/components/patterns/projects';
+import type { ProjectSettings } from '@/domain/projects';
 import type { Workspace as Model } from '@/domain/workspace';
 import { defaultTerminal } from '@/domain/repositories';
 import { readTerminal, repositoryClient, saveTerminal } from './repositories';
@@ -48,6 +50,25 @@ export default function Page() {
     const result = await fetch('/api/jira/refresh', { method: 'POST' });
     if (!result.ok || (await result.json()).error) throw new Error('Refresh failed');
   }
+  const updateProject: UpdateProject = async (action, revision) => {
+    const response = await fetch('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, revision }),
+      signal: AbortSignal.timeout(15000),
+    }).catch(() => {
+      throw new Error('Cannot reach the local dashboard. Check the connection and try again.');
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.projectSettings)
+      throw new Error(result?.error || 'Could not save the project changes. Try again.');
+    const saved: ProjectSettings = result.projectSettings;
+    setData((current) =>
+      current && (current.projectSettings?.revision ?? 0) < saved.revision
+        ? { ...current, projectSettings: saved }
+        : current,
+    );
+  };
   const completeAssignment: CompleteAssignment = async (taskId, updatedAt) => {
     const response = await fetch('/api/assignments/complete', {
       method: 'POST',
@@ -63,7 +84,7 @@ export default function Page() {
     // A live update can arrive before the POST response, including a new run.
     setData((current) =>
       current?.assignments.find((task) => task.id === taskId)?.updatedAt === updatedAt
-        ? { ...current, ...snapshot }
+        ? { ...current, ...snapshot, projectSettings: current.projectSettings }
         : current,
     );
   };
@@ -94,7 +115,17 @@ export default function Page() {
     <I18nProvider locale="en-US">
       {data ? (
         <Workspace
-          {...{ data, now, dark, toggleTheme, refresh, addIssue, completeAssignment, loadHistory }}
+          {...{
+            data,
+            now,
+            dark,
+            toggleTheme,
+            refresh,
+            addIssue,
+            completeAssignment,
+            updateProject,
+            loadHistory,
+          }}
           developerTools={{
             client: repositoryClient,
             preference: terminal,

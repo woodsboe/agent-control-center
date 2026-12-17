@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNotNull, ne } from 'drizzle-orm';
+import { applyProjectAction, ProjectError, type ProjectAction } from '../../src/domain/projects';
 import type { JiraIssue, Snapshot } from '../../src/domain/types';
 import { connect, resolveDataDir } from './database';
 import { recordHook, type HookEvent } from './hooks';
@@ -73,6 +74,21 @@ export function openTracker(dataDir = resolveDataDir()) {
     return 'completed';
   }
 
+  function updateProjects(revision: number, action: ProjectAction) {
+    // Recheck assignment counts and preferences under the same writer lock.
+    // Older hook clients still use the original project names and schema.
+    const data = snapshot(db);
+    if ((data.projectSettings?.revision ?? 0) !== revision)
+      throw new ProjectError('Projects changed. Review the latest list and try again.');
+    const projectSettings = applyProjectAction(data, action);
+    const value = JSON.stringify(projectSettings);
+    db.insert(settings)
+      .values({ name: 'projects', value })
+      .onConflictDoUpdate({ target: settings.name, set: { value } })
+      .run();
+    return projectSettings;
+  }
+
   function setJiraSite(site: string) {
     const current = db.select().from(settings).where(eq(settings.name, 'jiraSite')).get();
     if (current?.value === site) return;
@@ -116,6 +132,7 @@ export function openTracker(dataDir = resolveDataDir()) {
     ...repositories,
     ...remoteStore(db),
     completeAssignment: sqlite.transaction(completeAssignment).immediate,
+    updateProjects: sqlite.transaction(updateProjects).immediate,
     snapshot: (): Snapshot => sqlite.transaction(() => snapshot(db))(),
     history: (taskId?: string) => history(db, taskId),
     recordHook: (hook: HookEvent) => sqlite.transaction(() => recordHook(db, hook)).immediate(),

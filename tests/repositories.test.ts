@@ -47,7 +47,7 @@ it('upgrades an existing tracker and links several checkouts to an imported issu
   // Recreate the previous schema in this test's temporary database.
   const db = new Database(join(dir, 'tracker.sqlite3'));
   db.exec(
-    'DROP TABLE provider_project_accounts; DROP TABLE github_project_accounts; DROP TABLE assignment_remotes; DROP TABLE assignment_repositories; PRAGMA user_version=3;',
+    'ALTER TABLE agent_sessions DROP COLUMN cwd; DROP TABLE provider_project_accounts; DROP TABLE github_project_accounts; DROP TABLE assignment_remotes; DROP TABLE assignment_repositories; PRAGMA user_version=3;',
   );
   db.close();
   tracker = openTracker(dir);
@@ -112,7 +112,7 @@ it('shares a GitHub account by main folder across assignments, worktrees, restar
   tracker.close();
   const before = new Database(join(dir, 'tracker.sqlite3'));
   before.exec(
-    'DROP TABLE provider_project_accounts; DROP TABLE github_project_accounts; PRAGMA user_version=5;',
+    'ALTER TABLE agent_sessions DROP COLUMN cwd; DROP TABLE provider_project_accounts; DROP TABLE github_project_accounts; PRAGMA user_version=5;',
   );
   before.close();
   tracker = openTracker(dir);
@@ -164,7 +164,9 @@ it('preserves GitHub preferences on upgrade and saves each provider independentl
   const independent = tracker.configureRemote(clone.id, config, { owner: null });
   tracker.close();
   const before = new Database(join(dir, 'tracker.sqlite3'));
-  before.exec('DROP TABLE provider_project_accounts; PRAGMA user_version=6;');
+  before.exec(
+    'ALTER TABLE agent_sessions DROP COLUMN cwd; DROP TABLE provider_project_accounts; PRAGMA user_version=6;',
+  );
   before.close();
   tracker = openTracker(dir);
   expect(tracker.providerAccounts(main.id)).toEqual({});

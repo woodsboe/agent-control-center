@@ -162,7 +162,7 @@ describe('privacy boundary', () => {
     tool_use_id: 'tool',
     agent_id: 'child',
     agent_type: 'worker',
-    cwd: '/private/secret/project',
+    cwd: '/private/team//work/../project/',
     tool_name: 'mcp__agent_control_center__register_task',
     tool_response: { structuredContent: { receipt, extra: 'secret' } },
     prompt: 'secret',
@@ -176,7 +176,7 @@ describe('privacy boundary', () => {
       receipt,
       sessionId: 'session',
       agentId: 'child',
-      cwd: 'project',
+      cwd: '/private/team/project',
     });
     expect(JSON.stringify(parsed)).not.toContain('secret');
     expect(
@@ -185,6 +185,23 @@ describe('privacy boundary', () => {
     expect(parseHook(event)?.id).toBe(parsed?.id);
     const tool_response = { content: [{ type: 'text', text: JSON.stringify({ receipt }) }] };
     expect(parseHook({ ...event, tool_response })?.receipt).toBe(receipt);
+  });
+  it('accepts absolute working directories without resolving, truncating or guessing them', () => {
+    const cwd = '/workspace/' + 'x'.repeat(140);
+    expect(parseHook({ ...event, cwd })?.cwd).toBe(cwd);
+    expect(parseHook({ ...event, cwd: '/' })?.cwd).toBe('/');
+    for (const invalid of [
+      undefined,
+      1,
+      '',
+      'src',
+      '../src',
+      '~/src',
+      '/a\nb',
+      '/a\0b',
+      '/' + 'x'.repeat(4096),
+    ])
+      expect(parseHook({ ...event, cwd: invalid })?.cwd).toBeUndefined();
   });
   it('ignores malformed events, untrusted results, failed calls and missing subagent IDs', () => {
     expect(parseHook({})).toBeUndefined();

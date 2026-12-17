@@ -1,4 +1,5 @@
 import type { GitInfo } from './git';
+import type { ProjectSettings } from './projects';
 import type { ProductionSummary } from './remote';
 
 export const stages = [
@@ -51,6 +52,8 @@ export type AgentSession = {
   parentId?: string;
   name: string;
   project: string;
+  /** Exact local working directory when reported. The project field is a legacy display label. */
+  cwd?: string;
   state: Execution;
   updatedAt: number;
 };
@@ -84,6 +87,7 @@ export type ActivityEvent = {
   createdAt: number;
 };
 export type Snapshot = {
+  projectSettings?: ProjectSettings;
   assignments: Assignment[];
   sessions: AgentSession[];
   runs: Run[];

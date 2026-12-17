@@ -10,6 +10,7 @@ import {
   repositoryLinks,
   runs,
   sessions,
+  settings,
   tasks,
 } from './schema';
 
@@ -69,11 +70,13 @@ export function history(db: Db, taskId?: string) {
 
 export function snapshot(db: Db): Snapshot {
   const now = Date.now();
+  const projectSettings = db.select().from(settings).where(eq(settings.name, 'projects')).get();
   const active = db.select().from(attention).orderBy(desc(attention.createdAt)).all();
   const waiting = new Set(
     active.filter((item) => item.kind !== 'review').map((item) => item.sessionId),
   );
   return {
+    ...(projectSettings && { projectSettings: JSON.parse(projectSettings.value) }),
     assignments: assignments(db),
     sessions: db
       .select()
@@ -84,7 +87,7 @@ export function snapshot(db: Db): Snapshot {
         let state = row.state;
         if (state === 'running' && now - row.updatedAt >= STALE_AFTER_MS) state = 'stale';
         if ((state === 'running' || state === 'idle') && waiting.has(row.id)) state = 'waiting';
-        return { ...row, parentId: row.parentId ?? undefined, state };
+        return { ...row, cwd: row.cwd ?? undefined, parentId: row.parentId ?? undefined, state };
       }),
     runs: db
       .select()

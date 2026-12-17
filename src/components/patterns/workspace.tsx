@@ -34,11 +34,19 @@ import {
   Skeleton,
 } from '@/components/ui';
 import { collect, sessionLabel, type Work } from '@/domain/view';
+import {
+  assignmentProject,
+  folderLabel,
+  isFolderPath,
+  projectCatalog,
+  type ProjectCatalog,
+} from '@/domain/projects';
 import type { Workspace as Model } from '@/domain/workspace';
 import { AssignmentDetails, AssignmentList, type LoadHistory } from './assignments';
 import { AddJiraIssueDialog, type AddJiraIssue } from './add-jira-issue';
 import type { CompleteAssignment } from './assignment-completion';
 import { DeveloperTools, type DeveloperToolsProps } from './developer-tools';
+import { ProjectManager, type UpdateProject } from './projects';
 import { Connections } from './remote-settings';
 import { ActivityTimeline, AttentionQueue, Handoff, StatusIndicator, TimeAgo } from './activity';
 import s from './workspace.module.css';
@@ -49,10 +57,12 @@ export const views = {
   Agents: Bot,
   'Needs attention': Inbox,
   Activity: Activity,
+  Projects: Folder,
   Settings: Settings,
 };
 export type View = keyof typeof views;
-const all = '*';
+// Tracker and Jira labels can contain punctuation, including a literal '*'.
+const all = '';
 function NavigationItem({
   selected,
   icon: Icon,
@@ -84,13 +94,15 @@ function Navigation({
   goto,
   project,
   projects,
+  paths,
   choose,
   count,
 }: {
   view: View;
   goto: (v: View) => void;
   project: string;
-  projects: string[];
+  projects: ProjectCatalog['projects'];
+  paths: string[];
   choose: (p: string) => void;
   count: number;
 }) {
@@ -104,7 +116,7 @@ function Navigation({
       </div>
       <nav aria-label="Workspace">
         {(Object.keys(views) as View[])
-          .filter((v) => v !== 'Settings')
+          .filter((v) => v !== 'Settings' && v !== 'Projects')
           .map((v) => (
             <NavigationItem
               key={v}
@@ -116,20 +128,39 @@ function Navigation({
             />
           ))}
       </nav>
-      {projects.length > 0 && (
-        <nav aria-label="Projects">
+      <nav aria-label="Projects" className={s.projects}>
+        <div className={s.projectHeading}>
           <h2>Projects</h2>
-          {projects.map((p) => (
+          <Button
+            aria-label="Manage projects"
+            aria-current={view === 'Projects' ? 'page' : undefined}
+            variant="ghost"
+            size="sm"
+            onPress={() => goto('Projects')}
+          >
+            Manage
+          </Button>
+        </div>
+        {projects.map(({ name, folders }) => (
+          <div key={name}>
             <NavigationItem
-              key={p}
-              label={p}
-              selected={p === project}
+              label={name}
+              selected={name === project}
               icon={Folder}
-              action={() => choose(p === project ? all : p)}
+              action={() => choose(name === project ? all : name)}
             />
-          ))}
-        </nav>
-      )}
+            {folders.length > 0 && (
+              <ul aria-label={'Folders in ' + name}>
+                {folders.map((folder) => (
+                  <li key={folder} title={folder}>
+                    {folderLabel(folder, paths)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
+      </nav>
       <footer>
         <NavigationItem
           label="Settings"
@@ -206,7 +237,7 @@ export function AgentTable({
             <Row key={agent.id} id={agent.id} textValue={sessionLabel(agent)}>
               <Cell>
                 <strong>{sessionLabel(agent)}</strong>
-                <small className={s.parent}>
+                <small className={s.parent} title={agent.cwd}>
                   {agent.parentId ? 'Child of ' + agent.parentId.slice(-6) : agent.project}
                 </small>
               </Cell>
@@ -364,6 +395,7 @@ export type WorkspaceProps = {
   initialView?: View;
   addIssue: AddJiraIssue;
   completeAssignment: CompleteAssignment;
+  updateProject: UpdateProject;
   refresh?: () => Promise<void>;
   loadHistory?: LoadHistory;
 };
@@ -377,6 +409,7 @@ export function Workspace({
   initialView = 'Overview',
   addIssue,
   completeAssignment,
+  updateProject,
   refresh,
   loadHistory,
 }: WorkspaceProps) {
@@ -390,16 +423,22 @@ export function Workspace({
   const addButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const tasks = collect(data);
-  const projects = Array.from(
-    new Set([...tasks.map((t) => t.project), ...data.sessions.map((a) => a.project)]),
-  ).sort();
-  const selected = projects.includes(project) ? project : all;
+  const catalog = projectCatalog(data);
+  const paths = catalog.folders.map((folder) => folder.name).filter(isFolderPath);
+  const projects = catalog.projects
+    .filter((p) => !p.hidden)
+    .map((p) => ({
+      ...p,
+      folders: p.folders.filter(isFolderPath),
+    }));
+  const filter = projects.find((p) => p.name === project || p.aliases.includes(project));
+  const selected = filter?.name ?? all;
   const items = tasks.filter((t) => selected === all || t.project === selected);
   const active = items.filter((t) => !t.complete);
   const ids = new Set(items.map((t) => t.id)),
     bound = new Set(items.flatMap((t) => t.contributions.map((r) => r.sessionId)));
   const sessions = data.sessions.filter(
-    (a) => selected === all || a.project === selected || bound.has(a.id),
+    (a) => !filter || (a.cwd && filter.folders.includes(a.cwd)) || bound.has(a.id),
   );
   const matches = (e: { taskId?: string; sessionId?: string }) =>
     selected === all || (e.taskId ? ids.has(e.taskId) : sessions.some((a) => a.id === e.sessionId));
@@ -410,16 +449,19 @@ export function Workspace({
     setDetails({ id });
   }
   function goto(next: View) {
+    if (next === 'Projects') setProject(all);
     setView(next);
     setMobile(false);
   }
   function choose(p: string) {
     setProject(p);
     setMobile(false);
-    if (view === 'Settings') goto('Overview');
+    if (view === 'Settings' || view === 'Projects') goto('Overview');
   }
   const navigation = (
-    <Navigation {...{ view, goto, choose, projects, project: selected, count: attention.length }} />
+    <Navigation
+      {...{ view, goto, choose, projects, paths, project: selected, count: attention.length }}
+    />
   );
   const overview = view === 'Overview';
   const status = connected ? 'Live' : 'Reconnecting';
@@ -480,15 +522,18 @@ export function Workspace({
         <main className={s.content}>
           <div className={s.title}>
             <h1 ref={heading} tabIndex={-1}>
-              {overview ? 'Workspace overview' : view}
+              {overview ? 'Workspace overview' : view === 'Projects' ? 'Manage projects' : view}
             </h1>
-            {view !== 'Settings' && (
+            {view !== 'Settings' && view !== 'Projects' && (
               <div className={s.titleActions}>
                 <Select
                   label="Project"
                   options={[
                     { id: all, label: 'All projects' },
-                    ...projects.map((p) => ({ id: p, label: p })),
+                    ...projects.map(({ name }) => ({
+                      id: name,
+                      label: name === 'All projects' ? name + ' (project)' : name,
+                    })),
                   ]}
                   value={selected}
                   onChange={choose}
@@ -542,11 +587,18 @@ export function Workspace({
               )}
             </div>
           )}
-          {view === 'Agents' && <AgentTable {...{ sessions, items, open, now }} />}
+          {view === 'Agents' && <AgentTable {...{ sessions, open, now }} items={tasks} />}
           {view === 'Needs attention' && (
             <AttentionQueue data={data} items={attention} open={open} />
           )}
           {view === 'Activity' && <ActivityTimeline {...{ events, now, data, open }} />}
+          {view === 'Projects' && (
+            <ProjectManager
+              catalog={catalog}
+              revision={data.projectSettings?.revision ?? 0}
+              updateProject={updateProject}
+            />
+          )}
           {view === 'Settings' && (
             <Preferences {...{ data, dark, toggleTheme, refresh, developerTools }} />
           )}
@@ -564,7 +616,8 @@ export function Workspace({
           }}
           onSelect={(task) => {
             setAdding(false);
-            if (selected !== all && selected !== (task.jira?.project ?? task.project)) choose(all);
+            if (selected !== all && selected !== assignmentProject(task, data.projectSettings))
+              choose(all);
             if (overview && tasks.find((t) => t.id === task.id)?.complete) goto('Assignments');
             resetFilters((version) => version + 1);
             // The import dialog's trigger is also the return target for the drawer.

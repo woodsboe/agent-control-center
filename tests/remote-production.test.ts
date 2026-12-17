@@ -35,7 +35,7 @@ it('upgrades a linked checkout and follows a merged PR through release and rollb
     db.close();
     const old = new Database(join(dir, 'tracker.sqlite3'));
     old.exec(
-      'DROP TABLE provider_project_accounts; DROP TABLE github_project_accounts; DROP TABLE assignment_remotes; PRAGMA user_version=4;',
+      'ALTER TABLE agent_sessions DROP COLUMN cwd; DROP TABLE provider_project_accounts; DROP TABLE github_project_accounts; DROP TABLE assignment_remotes; PRAGMA user_version=4;',
     );
     old.close();
     db = openTracker(dir);

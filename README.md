@@ -17,6 +17,20 @@ Open [the dashboard](http://127.0.0.1:4120). For a production build run `pnpm bu
 
 To connect Codex, follow [the tracking guide](docs/tracking.md). Use `pnpm tracker doctor` to verify local configuration. Live tracking starts with new events after the hooks have been reviewed in Codex. The Agents view includes sessions without registered assignments. A registration attaches to the session when Codex supplies the matching MCP receipt. Unmatched runs remain unassigned.
 
+## Organize projects
+
+Choose **Manage** beside **Projects** in the sidebar. Projects come from assignment names (including synced Jira project names) and **New project**. A Codex session by itself never adds a sidebar entry.
+
+- Use **Hide** to remove a project from the sidebar and filter. Its work stays in **All projects**. Choose **Show** to bring it back.
+- In the **…** menu, **Rename** and **Merge into…** keep assignment history and folder rules. Old names continue to route new assignments to the destination. Merging is permanent. These preferences stay local and leave Jira, Git and Codex unchanged.
+- **Delete…** is available only when there are no assignments, including completed ones, and no assigned folders.
+
+Under **Session folders**, select a project beside the full path or choose **Unassigned** to clear the rule. Assigning `/work/shop/src` leaves `/work/studio/src` and `/work/shop/src/tests` unchanged. The sidebar shows enough of each path to distinguish matching names. Hover over a label to see the full path. Sessions linked to an assignment also appear under that assignment’s project.
+
+Older rules based on a folder name are inactive. Remove the old rule and assign individual paths. Sessions marked **Path unavailable** remain in **Agents**. A new Codex event can supply the missing path. For older sessions, see [Recover session folders](docs/tracking.md#recover-session-folders).
+
+See the [Figma design](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=85-10285) and [interactive Storybook example](http://127.0.0.1:6006/?path=/story/screens-workspace--manage-projects).
+
 ## Complete an assignment
 
 Open an assignment from **Overview** or **Assignments**, choose **Mark complete**, then confirm. The assignment leaves the active list. You can still find it in **Assignments** and see the completion in **History**.

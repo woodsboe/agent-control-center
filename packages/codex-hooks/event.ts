@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { basename } from 'node:path';
 import type { HookEvent } from '../tracker';
+import { normalizedCwd } from '../tracker/cwd';
 import { hookEvents, serverName } from './config';
 
 function object(value: unknown): Record<string, unknown> {
@@ -51,8 +51,8 @@ function readReceipt(tool: string | undefined, value: unknown) {
   }
 }
 
-// Build a fresh allowlist. Do not retain the raw event, prompt, command, tool
-// arguments, result, assistant text, absolute directory or transcript location.
+// The working directory is local session metadata. Do not retain the raw
+// event, prompt, command, arguments, result, assistant text or transcript path.
 export function parseHook(value: unknown, now = Date.now()): HookEvent | undefined {
   const raw = object(value);
   const event = identifier(raw.hook_event_name);
@@ -81,7 +81,7 @@ export function parseHook(value: unknown, now = Date.now()): HookEvent | undefin
     agentType: identifier(raw.agent_type),
     toolUseId,
     toolName,
-    cwd: typeof raw.cwd === 'string' ? basename(raw.cwd).slice(0, 128) : undefined,
+    cwd: normalizedCwd(raw.cwd),
     receipt: event === 'PostToolUse' ? readReceipt(toolName, raw.tool_response) : undefined,
     at: new Date(now).toISOString(),
   };

@@ -89,11 +89,37 @@
   color: var(--color-status-blocked);
   font: 500 12px var(--font-mono);
 }
-.navigation nav h2 {
-  padding: 10px 12px 4px;
+.navigation .projects {
+  grid-template-columns: minmax(0, 1fr);
+}
+.projectHeading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-left: var(--spacing-sm);
+}
+.navigation .projectHeading h2 {
   color: var(--color-text-muted);
-  font-size: 12px;
-  font-weight: 500;
+  font: var(--type-caption);
+}
+.projectHeading [aria-current] {
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+}
+.projects ul {
+  margin: 0 0 var(--spacing-xxs);
+  padding: 0 0 0 38px;
+  list-style: none;
+  font: var(--type-small);
+  color: var(--color-text-secondary);
+}
+.projects li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.projects li + li {
+  margin-top: var(--spacing-xxs);
 }
 .navigation footer {
   margin-top: auto;

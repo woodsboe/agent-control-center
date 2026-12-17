@@ -1,10 +1,12 @@
 import { codexHome, getTrackingStatus } from './config';
 import { applyChanges, planChanges } from './installer';
 import { resolveDataDir } from '../tracker/database';
+import { recoverFolders } from './recover-folders';
 
 const trust =
   'In Codex, review the tracking hooks in Settings → Hooks or /hooks. Restart Codex, then check /mcp.';
-const usage = 'Usage: pnpm tracker install [--dry-run] | doctor | uninstall [--dry-run]';
+const usage =
+  'Usage: pnpm tracker install [--dry-run] | doctor | recover-folders [--dry-run] | uninstall [--dry-run]';
 
 function main([command, ...flags]: string[]) {
   if (command === 'doctor') {
@@ -25,8 +27,17 @@ function main([command, ...flags]: string[]) {
     if (changes.length || !status.hooksEnabled) process.exitCode = 1;
     return;
   }
-  if (!['install', 'uninstall'].includes(command) || flags.some((flag) => flag !== '--dry-run'))
+  if (
+    !['install', 'uninstall', 'recover-folders'].includes(command) ||
+    flags.some((flag) => flag !== '--dry-run')
+  )
     throw new Error(usage);
+  if (command === 'recover-folders') {
+    const dryRun = flags.includes('--dry-run');
+    const count = recoverFolders(dryRun);
+    console.log(dryRun ? 'Recoverable session paths:' : 'Recovered session paths:', count);
+    return;
+  }
   const install = command === 'install';
   const changes = planChanges(install);
   if (!changes.length) console.log('No changes needed.');

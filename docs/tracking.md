@@ -25,12 +25,18 @@ The installer records absolute Node, checkout, loader and data paths. Set `ACC_D
 
 ## Activity and progress
 
-- Hooks capture session start and end, prompt submission, tool activity, permission requests, subagents, turn stops and interruptions. Only identifiers, timing, project directory name, agent information and event metadata enter the tracker. Raw prompts, commands, results, assistant messages and transcripts are discarded. The tracker never decides permissions.
+- Hooks capture session start and end, prompt submission, tool activity, permission requests, subagents, turn stops and interruptions. The tracker stores identifiers, timing, the absolute working directory, agent information and event metadata. Session paths are visible in local dashboard snapshots and the sessions API. Activity history and MCP tool responses omit these paths. Raw prompts, commands, results, assistant messages and transcripts are discarded. The tracker never decides permissions.
 - When a request includes a tool ID, the matching tool completion clears it. If Codex omits the ID and only one permission is pending, the tracker looks for the completion of the tool that started just before the request. It also treats a new tool start by the same agent in the same turn as a sign that work resumed. Turn boundaries clear remaining permission notices. Codex remains the source of truth for approval decisions.
 - Agents use `register_task` to create or join an assignment and receive a separate `run_id`. Reuse that run across follow-ups. A successful write returns a random receipt. The matching `PostToolUse` event links the run to the calling Codex session and subagent. Missing receipts leave the run unlinked until a later write can establish the link.
 - Call `link_repository` once for each Git checkout used for the assignment. Supply `run_id`, the absolute folder `path` and an optional `role` such as Frontend or Backend. The tracker verifies the checkout locally and stores the checkout path, main repository path and Git status in SQLite. Repeated links to the same checkout preserve its original branch and commit. Assignment details show the paths. Snapshots include repository and worktree counts and an optional production summary. Activity history omits paths. Linking a local checkout does not enable provider requests. Configure [remote tracking](remote-tracking.md) from the dashboard.
 - Agents report stage, progress, blockers and links explicitly. Keep summaries concise and avoid secrets or sensitive links. `complete_task` normally requests review. Set `confirmed` only after human acceptance. Stopping a turn never completes a task.
 - Events can arrive late or be missed if Codex exits or the database is unavailable. The adapter skips events larger than 8 MiB to bound memory use. Tracking failures do not interrupt the assignment. Check the last activity time in the dashboard and verify permission requests in Codex.
+
+## Recover session folders
+
+The tracker matches a session’s latest reported working directory by exact path. It normalizes redundant separators and dot segments, preserves case, and leaves symbolic links distinct. Child agents have their own working directories.
+
+After starting the updated tracker, run `pnpm tracker recover-folders --dry-run` to count older sessions with a matching path. Run `pnpm tracker recover-folders` to fill those missing paths. This optional command reads only the working directory for a matching thread or subagent ID in the local Codex metadata database (`state_5.sqlite` under `CODEX_HOME`). It skips mismatched folder names and existing paths. The command leaves Codex data and project assignments unchanged. Normal tracking does not depend on this database.
 
 ## Disable and recover
 

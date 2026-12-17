@@ -23,6 +23,7 @@ export const sessions = sqliteTable('agent_sessions', {
   turnId: text(),
   parentId: text(),
   name: text().notNull(),
+  cwd: text(),
   project: text()
     .notNull()
     .references(() => projects.name),

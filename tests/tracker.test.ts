@@ -45,7 +45,7 @@ it('migrates once, survives restart and records independent runs from parallel p
   tracker = openTracker();
   const db = new Database(join(dir, 'tracker.sqlite3'), { readonly: true });
   try {
-    expect(db.pragma('user_version', { simple: true })).toBe(7);
+    expect(db.pragma('user_version', { simple: true })).toBe(8);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(db.pragma('foreign_key_check')).toEqual([]);
   } finally {
@@ -57,6 +57,28 @@ it('migrates once, survives restart and records independent runs from parallel p
   expect(runs.map((run) => run.summary).sort()).toEqual(['Design', 'Tests']);
   expect(new Set(runs.map((run) => run.taskId))).toEqual(new Set([assignments[0].id]));
 }, 15000);
+
+it('keeps exact session directories distinct from compact project labels', () => {
+  const at = Date.now();
+  const child = { agentId: 'child', turnId: 'one' };
+  hook('SubagentStart', { ...child, at, cwd: '/client/one/src/' });
+  const session = (id: string) => tracker.snapshot().sessions.find((s) => s.id === id);
+  expect(session('root')?.cwd).toBeUndefined();
+  expect(session('root:child')).toMatchObject({ project: 'src', cwd: '/client/one/src' });
+  hook('UserPromptSubmit', { at: at + 1, cwd: '/client/two/src', turnId: 'two' });
+  hook('Stop', { ...child, at: at + 2 });
+  hook('PostToolUse', { ...child, at: at + 3, cwd: '/late/src' });
+  hook('PreToolUse', { at, turnId: 'two', cwd: '/old/src' });
+  expect(session('root:child')?.cwd).toBe('/client/one/src');
+  expect(session('root')).toMatchObject({ project: 'src', cwd: '/client/two/src' });
+  const folder = 'x'.repeat(140);
+  hook('PreToolUse', { turnId: 'two', at: at + 4, cwd: '/client/./' + folder });
+  expect(session('root')).toMatchObject({
+    project: folder.slice(0, 128),
+    cwd: '/client/' + folder,
+  });
+  expect(JSON.stringify(tracker.history())).not.toContain('/client');
+});
 
 it('binds only the matching run, including delayed receipts for a child session', () => {
   const task = tracker.callTool('register_task', { title: 'Review' });

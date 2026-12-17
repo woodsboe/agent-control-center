@@ -4,6 +4,7 @@ import { getTrackingStatus } from '../../packages/codex-hooks/config';
 import { getRetentionDays, openTracker, type Tracker } from '../../packages/tracker';
 import { jiraStatus, lookupJiraIssue, refreshJira, SyncError } from './jira';
 import { pollRemotes } from './remote-sync';
+import { ProjectError } from '../domain/projects';
 import type { Workspace } from '@/domain/workspace';
 
 export function isLocal(request: Request) {
@@ -75,6 +76,45 @@ export async function completeAssignment(req: Request) {
     }
   } catch {
     return fail(500, 'Could not mark the assignment complete. Try again.');
+  }
+}
+
+const name = z.string().min(1).max(240);
+const projectInput = z.strictObject({
+  revision: z.int().nonnegative(),
+  action: z.discriminatedUnion('type', [
+    z.strictObject({ type: z.literal('create'), name }),
+    z.strictObject({ type: z.literal('rename'), name, to: name }),
+    z.strictObject({ type: z.literal('merge'), name, to: name }),
+    z.strictObject({ type: z.literal('visibility'), name, hidden: z.boolean() }),
+    z.strictObject({ type: z.literal('delete'), name }),
+    z.strictObject({
+      type: z.literal('assign'),
+      folder: z.string().min(1).max(4096),
+      project: name.nullable(),
+    }),
+  ]),
+});
+export async function updateProjects(req: Request) {
+  const headers = { 'Cache-Control': 'private, no-store' };
+  const fail = (status: number, error: string) => Response.json({ error }, { status, headers });
+  if (!isLocal(req)) return fail(403, 'Forbidden.');
+  if (req.headers.get('content-type')?.split(';')[0].trim() !== 'application/json')
+    return fail(415, 'Expected JSON.');
+  const input = projectInput.safeParse(await req.json().catch(() => null));
+  if (!input.success) return fail(400, 'Invalid project request.');
+  try {
+    req.signal.throwIfAborted();
+    const db = openTracker();
+    try {
+      const { revision, action } = input.data;
+      return Response.json({ projectSettings: db.updateProjects(revision, action) }, { headers });
+    } finally {
+      db.close();
+    }
+  } catch (error) {
+    if (error instanceof ProjectError) return fail(error.status, error.message);
+    return fail(500, 'Could not save your project changes. Try again.');
   }
 }
 
