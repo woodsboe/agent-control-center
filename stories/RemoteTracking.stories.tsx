@@ -71,10 +71,15 @@ export const MultipleServices: Story = {
   play: async ({ canvas }) => {
     await expect(await canvas.findByText('Partially live')).toBeVisible();
     const frontend = within(canvas.getByRole('region', { name: 'montana.next' }));
-    await expect(frontend.getByText('Owner account · Studio North · @example')).toBeVisible();
     const backend = within(canvas.getByRole('region', { name: 'montana.api' }));
-    await expect(backend.getByText('Default account · Original token')).toBeVisible();
+    await expect(canvas.queryByText(/account ·/)).not.toBeInTheDocument();
+    await userEvent.click(frontend.getByRole('button', { name: 'Deployment details' }));
+    await expect(
+      frontend.getByText('GitHub · Owner account · Studio North · @example'),
+    ).toBeVisible();
     await expect(frontend.getByText('Vercel · Default account · Original token')).toBeVisible();
+    await userEvent.click(backend.getByRole('button', { name: 'Deployment details' }));
+    await expect(backend.getByText('Azure Repos · Default account · Original token')).toBeVisible();
     await expect(frontend.getByRole('link', { name: 'PR #284 · Merged' })).toHaveAttribute(
       'href',
       live.git.pr.url,
@@ -90,13 +95,19 @@ export const MultipleServices: Story = {
 export const ProjectAccount: Story = {
   parameters: design(
     'GitHubProjectSummary',
-    'The main project folder has an explicit account. The same choice applies to linked worktrees.',
+    'Expand Deployment details to see the account shared by the main project folder and its linked worktrees.',
   ),
   render: () => (
     <Evidence state={{ ...live, githubAccount: { owner: 'jules' } }} settings={ownerSettings} />
   ),
   play: async ({ canvas }) => {
-    await expect(canvas.getByText('Project account · Personal · @jules')).toBeVisible();
+    await expect(canvas.getByRole('link', { name: 'GitHub' })).toHaveAttribute(
+      'href',
+      live.config.url,
+    );
+    await expect(canvas.queryByText(/@jules/)).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole('button', { name: 'Deployment details' }));
+    await expect(canvas.getByText('GitHub · Project account · Personal · @jules')).toBeVisible();
     await expect(canvas.queryByRole('textbox', { name: 'Repository URL' })).not.toBeInTheDocument();
   },
 };
@@ -109,7 +120,10 @@ export const OwnerAccount: Story = {
     <Evidence state={live} settings={{ ...ownerSettings, githubDefaultOwner: 'jules' }} />
   ),
   play: async ({ canvas }) => {
-    await expect(canvas.getByText('Owner account · Studio North · @example')).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Deployment details' }));
+    await expect(
+      canvas.getByText('GitHub · Owner account · Studio North · @example'),
+    ).toBeVisible();
   },
 };
 export const DefaultAccount: Story = {
@@ -124,7 +138,8 @@ export const DefaultAccount: Story = {
     />
   ),
   play: async ({ canvas }) => {
-    await expect(canvas.getByText('Default account · Personal · @jules')).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Deployment details' }));
+    await expect(canvas.getByText('GitHub · Default account · Personal · @jules')).toBeVisible();
   },
 };
 export const OriginalToken: Story = {
@@ -134,20 +149,22 @@ export const OriginalToken: Story = {
   ),
   render: () => <Evidence state={live} settings={{ github: true }} />,
   play: async ({ canvas }) => {
-    await expect(canvas.getByText('Default account · Original token')).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Deployment details' }));
+    await expect(canvas.getByText('GitHub · Default account · Original token')).toBeVisible();
   },
 };
 export const PublicGitHubAccess: Story = {
   parameters: design('GitHubPublicSummary', 'Public access uses no account.'),
   render: () => <Evidence state={live} />,
   play: async ({ canvas }) => {
-    await expect(canvas.getByText('Public access · No account')).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Deployment details' }));
+    await expect(canvas.getByText('GitHub · Public access · No account')).toBeVisible();
   },
 };
 export const UnavailableAccount: Story = {
   parameters: design(
     'GitHubUnavailableSummary',
-    'A removed project account remains visible. Edit tracking to choose another connection or return to Automatic.',
+    'The warning and Edit action stay visible. Open Deployment details to identify the removed project account.',
   ),
   render: () => (
     <Evidence
@@ -161,8 +178,14 @@ export const UnavailableAccount: Story = {
     />
   ),
   play: async ({ canvas }) => {
-    await expect(canvas.getByText('Project account · @jules (unavailable)')).toBeVisible();
-    await expect(canvas.queryByText(/^Default account/)).not.toBeInTheDocument();
+    await expect(canvas.getByRole('alert')).toHaveTextContent(
+      new GitHubAccountUnavailableError().message,
+    );
+    await expect(canvas.getByRole('button', { name: 'Edit' })).toBeEnabled();
+    await expect(canvas.queryByText(/@jules/)).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole('button', { name: 'Deployment details' }));
+    await expect(canvas.getByText('GitHub · Project account · @jules (unavailable)')).toBeVisible();
+    await expect(canvas.queryByText(/^GitHub · Default account/)).not.toBeInTheDocument();
   },
 };
 export const VercelSetup: Story = {

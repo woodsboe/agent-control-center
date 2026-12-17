@@ -86,17 +86,30 @@ it('counts all required services and keeps failures and uncertainty visible', ()
   expect(summarizeProduction(['live', 'live', 'excluded'])).toEqual({
     status: 'live',
     live: 2,
+    deployed: 2,
     total: 2,
   });
   expect(summarizeProduction(['staging', 'live'])).toEqual({
     status: 'partial',
     live: 1,
+    deployed: 1,
+    total: 2,
+  });
+  expect(summarizeProduction(['deployed', 'live', 'excluded'])).toEqual({
+    status: 'partial',
+    live: 1,
+    deployed: 2,
     total: 2,
   });
   expect(summarizeProduction(['live', 'unknown']).status).toBe('unknown');
   expect(summarizeProduction(['live', 'unknown', 'failed']).status).toBe('failed');
   expect(summarizeProduction(['rolled_back', 'live']).status).toBe('rolled_back');
-  expect(summarizeProduction(['excluded'])).toEqual({ status: 'excluded', live: 0, total: 0 });
+  expect(summarizeProduction(['excluded'])).toEqual({
+    status: 'excluded',
+    live: 0,
+    deployed: 0,
+    total: 0,
+  });
   expect(summarizeProduction([]).status).toBe('unknown');
 });
 

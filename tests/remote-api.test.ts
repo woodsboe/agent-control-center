@@ -231,7 +231,7 @@ it('detects a registered PR on the same run’s worktree and preserves the manua
   });
   expect(tracked.remotes[worktree].detectedPr).toBe(true);
   expect(tracked.remotes[id].config).toEqual(manual);
-  expect(tracked.summary).toMatchObject({ status: 'live', live: 1, total: 1 });
+  expect(tracked.summary).toMatchObject({ status: 'live', live: 1, deployed: 1, total: 1 });
 
   await request('remove', { id: worktree });
   expect((await request('details')).remotes[worktree].config).toBeUndefined();
@@ -860,7 +860,13 @@ it('groups identical Azure Release destinations and masks expired or superseded 
   vi.mocked(getConnections).mockReturnValue({ ...connections, azureOwners: ['work'] });
   await configure({ deployment: release });
   const same = await configure({ deployment: release }, worktree.id);
-  expect(same.summary).toEqual({ status: 'deployed', live: 0, total: 1, checkedAt: Date.now() });
+  expect(same.summary).toEqual({
+    status: 'deployed',
+    live: 0,
+    deployed: 1,
+    total: 1,
+    checkedAt: Date.now(),
+  });
   for (const change of [
     { definitionId: 18 },
     { artifactAlias: '_App' },
@@ -928,16 +934,60 @@ it('distinguishes a live frontend and deployed backend from a backend still in s
   expect((await configure()).summary?.outstandingCheckedAt).toBeUndefined();
   verify.mockResolvedValueOnce({ ...proof, status: 'deployed' });
   const shipped = await configure(backend, api.id);
-  expect(shipped.summary).toMatchObject({ live: 1, total: 2 });
+  expect(shipped.summary).toMatchObject({ status: 'partial', live: 1, deployed: 2, total: 2 });
   expect(shipped.summary?.outstandingCheckedAt).toBeUndefined();
 
   vi.setSystemTime(Date.now() + 1000);
   verify.mockResolvedValueOnce({ ...proof, status: 'staging' });
   const staged = await configure(backend, api.id);
-  expect(staged.summary).toMatchObject({ status: 'partial', outstandingCheckedAt: Date.now() });
+  expect(staged.summary).toMatchObject({
+    status: 'partial',
+    deployed: 1,
+    outstandingCheckedAt: Date.now(),
+  });
   expect(db.snapshot().assignments[0].production).toEqual(staged.summary);
   vi.setSystemTime(Date.now() + remoteStaleMs);
   expect(db.snapshot().assignments[0].production?.outstandingCheckedAt).toBeUndefined();
+});
+
+it('dates the deployed count using only services with every required revision in production', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const worktree = db.linkRepository(taskId, {
+    ...checkout,
+    path: '/worktrees/feature',
+    linked: true,
+  })!;
+  const api = db.linkRepository(taskId, { ...checkout, path: '/api', mainPath: '/api' })!;
+  await configure();
+  const staged = { targetSha: 'c'.repeat(40), checkedAt: Date.now(), detail: 'Check' };
+  verify.mockResolvedValueOnce({ ...staged, status: 'staging' });
+  await configure({ commit: staged.targetSha }, worktree.id);
+  vi.setSystemTime(Date.now() + 1000);
+  verify.mockResolvedValueOnce({
+    targetSha: commit,
+    status: 'deployed',
+    checkedAt: Date.now(),
+    detail: 'Check',
+  });
+  const result = await configure(
+    { url: 'https://github.com/acme/api', deployment: release },
+    api.id,
+  );
+  expect(result.summary).toEqual({
+    status: 'staging',
+    live: 0,
+    deployed: 1,
+    total: 2,
+    checkedAt: Date.now(),
+    outstandingCheckedAt: staged.checkedAt,
+  });
+  vi.setSystemTime(Date.now() + remoteStaleMs);
+  expect((await request('details')).summary).toEqual({
+    status: 'unknown',
+    live: 0,
+    deployed: 0,
+    total: 2,
+  });
 });
 
 it('keeps the newest outstanding check while ignoring failed verification attempts', async () => {
@@ -991,7 +1041,12 @@ it('counts distinct services, requires every mapped revision, and honors explici
   ).toMatchObject({ status: 'live', live: 2, total: 2 });
   db.unlinkRepository(taskId, worktree.id);
   db.unlinkRepository(taskId, id);
-  expect((await request('details')).summary).toEqual({ status: 'excluded', live: 0, total: 0 });
+  expect((await request('details')).summary).toEqual({
+    status: 'excluded',
+    live: 0,
+    deployed: 0,
+    total: 0,
+  });
   expect(db.remoteMappings()).toHaveLength(1);
 });
 
@@ -1000,7 +1055,12 @@ it('downgrades old or failed checks, retaining proof only for the same revision 
   const first = await configure();
   expect(first.summary?.checkedAt).toBe(Date.now());
   vi.setSystemTime(Date.now() + remoteStaleMs);
-  expect(db.snapshot().assignments[0].production).toEqual({ status: 'unknown', live: 0, total: 1 });
+  expect(db.snapshot().assignments[0].production).toEqual({
+    status: 'unknown',
+    live: 0,
+    deployed: 0,
+    total: 1,
+  });
   expect((await request('details')).remotes[id]).toMatchObject({
     stale: true,
     deployment: { status: 'unknown' },

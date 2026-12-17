@@ -56,9 +56,10 @@ export const DetectedPullRequest: Story = {
     state: withAccountAccess(connections, { ...detected, checkedAt: now, git: live.git }),
   },
   play: async ({ canvas }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Deployment details' }));
     await expect(canvas.getByText('Detected from a deliverable')).toBeVisible();
     await expect(canvas.getByRole('link', { name: 'PR #284 · Merged' })).toBeVisible();
-    await expect(canvas.getByText('Unknown')).toBeVisible();
+    await expect(canvas.getByText('Not configured')).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: 'Edit' }));
     await expect(canvas.getByRole('textbox', { name: 'Pull request number' })).toHaveValue('284');
     await expect(canvas.queryByRole('checkbox', { name: reuse })).not.toBeInTheDocument();
@@ -176,10 +177,10 @@ export const OpenPullRequest: Story = {
   },
   play: async ({ canvas }) => {
     await expect(canvas.getByRole('link', { name: 'PR #284 · Open' })).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Deployment details' }));
     await expect(canvas.getByText('Branch head · 8b19c74')).toBeVisible();
-    await expect(canvas.getByText('Staging')).toBeVisible();
     await expect(canvas.getAllByText('Released')).toHaveLength(2);
-    await expect(canvas.getByText('Pending')).toBeVisible();
+    await expect(canvas.getByText('Outstanding')).toBeVisible();
   },
 };
 
@@ -199,6 +200,7 @@ export const ReuseFolderDeployment: Story = {
     }),
   },
   play: async ({ canvas }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Deployment details' }));
     await expect(canvas.getByText('Using project folder settings')).toBeVisible();
     await expect(canvas.getByText('Shop · Deploy')).toBeVisible();
     await expect(canvas.getAllByText('Released')).toHaveLength(3);

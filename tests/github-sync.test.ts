@@ -136,6 +136,7 @@ it('isolates GitHub failures and keeps exact owner matches when the default acco
     expect(await refresh()).toEqual({
       status: 'unknown',
       live: 1,
+      deployed: 1,
       total: 2,
       checkedAt: expect.any(Number),
     });

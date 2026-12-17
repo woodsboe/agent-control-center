@@ -61,7 +61,8 @@ type Mapping = ReturnType<typeof mappings>[number];
 
 export function productionSummary(rows: Mapping[], repositoryCount: number, now: number) {
   if (!rows.length) return;
-  const services = new Map<string, DeploymentStatus[]>();
+  type Service = { revisions: DeploymentStatus[]; checkedAt?: number };
+  const services = new Map<string, Service>();
   const identity = (row: Mapping) =>
     JSON.stringify([row.mainPath, row.remote.state.config.url.toLowerCase()]);
   const targeted = new Set(
@@ -105,24 +106,26 @@ export function productionSummary(rows: Mapping[], repositoryCount: number, now:
         status === 'rolled_back')
     )
       outstandingCheckedAt = Math.max(outstandingCheckedAt ?? 0, state.checkedAt);
-    const group = services.get(key) ?? [];
-    group.push(status);
+    const group: Service = services.get(key) ?? { revisions: [] };
+    group.revisions.push(status);
+    if (state.checkedAt)
+      group.checkedAt = Math.min(group.checkedAt ?? state.checkedAt, state.checkedAt);
     services.set(key, group);
-    if ((status === 'live' || status === 'deployed') && state.checkedAt)
-      oldestEvidence = Math.min(oldestEvidence ?? state.checkedAt, state.checkedAt);
   }
 
   // Worktrees of the same service count once. All their required revisions must be present.
   const statuses: DeploymentStatus[] = [];
-  for (const group of services.values()) {
-    const missing = group.filter((s) => s !== 'live');
+  for (const { revisions, checkedAt } of services.values()) {
+    const missing = revisions.filter((s) => s !== 'live');
     const status = missing.length ? summarizeProduction(missing).status : 'live';
     statuses.push(status === 'partial' ? 'unknown' : status);
+    if ((status === 'live' || status === 'deployed') && checkedAt)
+      oldestEvidence = Math.min(oldestEvidence ?? checkedAt, checkedAt);
   }
   const configured = new Set(rows.map((r) => r.mainPath));
   for (let i = configured.size; i < repositoryCount; i++) statuses.push('unknown');
   const summary = summarizeProduction(statuses);
-  if (summary.live || summary.status === 'deployed') summary.checkedAt = oldestEvidence;
+  if (summary.deployed) summary.checkedAt = oldestEvidence;
   if (outstandingCheckedAt) summary.outstandingCheckedAt = outstandingCheckedAt;
   return summary;
 }

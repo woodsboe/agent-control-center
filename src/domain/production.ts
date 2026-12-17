@@ -4,7 +4,8 @@ export function summarizeProduction(statuses: DeploymentStatus[]): ProductionSum
   const required = statuses.filter((status) => status !== 'excluded');
   const total = required.length;
   const live = required.filter((status) => status === 'live').length;
-  const summary = (status: ProductionSummary['status']) => ({ status, live, total });
+  const deployed = live + required.filter((status) => status === 'deployed').length;
+  const summary = (status: ProductionSummary['status']) => ({ status, live, deployed, total });
   if (!total) return summary(statuses.length ? 'excluded' : 'unknown');
   for (const status of ['rolled_back', 'failed', 'unknown'] as const) {
     if (required.includes(status)) return summary(status);

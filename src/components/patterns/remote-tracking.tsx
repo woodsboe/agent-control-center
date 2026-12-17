@@ -81,6 +81,7 @@ export function useRemoteTracking(
 
 export function RemoteTracking({
   item,
+  local = false,
   client,
   state,
   now,
@@ -88,6 +89,7 @@ export function RemoteTracking({
   change,
 }: {
   item: Checkout;
+  local?: boolean;
   client: RemoteClient;
   state: RemoteState;
   now: number;
@@ -102,7 +104,7 @@ export function RemoteTracking({
     requestAnimationFrame(() => container.current?.querySelector('button')?.focus());
   }
   return (
-    <div ref={container}>
+    <div ref={container} data-tracking={item.id}>
       {editing ? (
         <RemoteForm
           {...{ item, client, state }}
@@ -118,7 +120,11 @@ export function RemoteTracking({
           }}
         />
       ) : state.config ? (
-        <RemoteEvidence {...{ state, now, busy }} edit={() => setEditing(true)} />
+        <RemoteEvidence
+          title={[item.role, item.repository].filter(Boolean).join(' · ')}
+          {...{ state, now, busy, local }}
+          edit={() => setEditing(true)}
+        />
       ) : (
         <div className={s.panel + ' ' + s.heading}>
           <div className={s.group}>

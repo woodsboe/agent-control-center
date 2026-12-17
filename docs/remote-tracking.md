@@ -1,5 +1,13 @@
 # Remote Git and production
 
+## Read the assignment pane
+
+**Git & deployments** lists tracked pull requests first, followed by other tracked branches and commits. Each card shows the repository link, review status and latest environment checks. Expand **Deployment details** on a card to see which revision was checked, the Git and deployment accounts, shared folder settings and any build links.
+
+The summary counts a service once, even when several worktrees point to it. All required revisions for that service must be deployed. **Deployed** means the provider reported a production deployment. **Live** also requires evidence that production is serving the change. **Outstanding** marks a checked revision missing from an environment. **Pending** can mean the tracker is still waiting for a verifiable revision. Expired or failed checks show **Unknown** until verified again.
+
+**Local repositories** groups checkouts by their main folder. Open it for Git status, paths, terminal actions and manual tracking. When another checkout in the same folder already tracks a deployment for that repository, an older unconfigured pin with no PR stays here. Its saved revision and settings are preserved.
+
 ## Automatic pull request tracking
 
 Register a GitHub pull request or Azure Repos pull request URL with `add_deliverable` and link the checkout to the same assignment. Either can happen first. The dashboard checks existing assignments, including completed ones, on its background poll and when you open **Git & deployments** or choose **Refresh**.
@@ -72,7 +80,7 @@ See the [default account designs](https://www.figma.com/design/cROO6M74KCCcDe5ZX
 
 ### Choose a GitHub account for a project folder
 
-In **Git & deployments**, look under each **GitHub** link to see which connection the next check will use. **Project account** means the folder has an explicit choice. Otherwise, **Owner account** means the repository owner matched a saved connection, and **Default account** means the fallback applies. The label shows the saved display name and configured owner when available. It does not infer a login from the token.
+In **Git & deployments**, expand **Deployment details** on a repository card to see which GitHub connection the next check will use. **Project account** means the folder has an explicit choice. Otherwise, **Owner account** means the repository owner matched a saved connection, and **Default account** means the fallback applies. The label shows the saved display name and configured owner when available. It does not infer a login from the token.
 
 **Public access** uses no token. A removed project account stays visible as **unavailable** until you change or restore it. Suggested repositories show a **Next check** preview. The **Checked** timestamp still refers to the last verification, even if the selected account has since changed.
 
@@ -109,7 +117,7 @@ pnpm remote setup vercel personal
 
 **Automatic matching.** Azure DevOps matches the organization in the repository URL for Git and the configured release organization for deployments, ignoring capitalization. Vercel matches the exact, case-sensitive **Team ID**. An unmatched project uses that provider’s default. A local Vercel key never replaces the team ID sent to Vercel. Without a match or default, connect or select an account to verify access. A removed explicit selection appears as **unavailable**. The dashboard never retries with a different token after an access failure.
 
-The repository card shows which account the next check will use beneath the Git link and the deployment status. **Checked** refers to the previous verification. See the [account designs](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=71-9822) and [interactive examples](http://127.0.0.1:6006/?path=/story/patterns-provider-accounts--saved-accounts).
+**Deployment details** shows the Git and deployment accounts the next check will use. **Checked** refers to the previous verification. See the [account designs](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=120-11721) and [interactive examples](http://127.0.0.1:6006/?path=/story/patterns-provider-accounts--saved-accounts).
 
 ## Verify Azure DevOps Releases
 
@@ -119,9 +127,9 @@ Use this option for a **classic release pipeline** that deploys an Azure Pipelin
 2. In **Git & deployments → Track remote** or **Edit**, choose the revision to track. Under **Production verification**, choose **Azure DevOps Releases**.
 3. Enter the organization and project from the Azure DevOps release URL. For `https://dev.azure.com/example/Commerce/_release`, enter `example` and `Commerce`. If you saved the PAT under a different name, select that **Azure DevOps account** explicitly.
 4. Choose **Load pipelines** to read the project's [release definitions](https://learn.microsoft.com/en-us/rest/api/azure/devops/release/definitions/list?view=azure-devops-rest-7.1). Select the **Release pipeline**, the **Build artifact** produced from this repository and the **Production environment**. The production selection determines which environment counts toward the assignment summary.
-5. Choose **Save and check**. Open a release or build link on an environment row to inspect the evidence in Azure DevOps. Use **Refresh** after a promotion.
+5. Choose **Save and check**. Open the release link on an environment row or the build link under **Deployment details** to inspect the evidence in Azure DevOps. Use **Refresh** after a promotion.
 
-Each row reflects the latest successful deployment and any relevant new attempt. For example, Integration can show **Released** while Preproduction is **Deploying** and Production is **Pending**.
+Each row reflects the latest successful deployment and any relevant new attempt. For example, Integration can show **Released** while Preproduction is **Deploying** and Production is **Outstanding**.
 
 - **Released** means the latest successful deployment used a build from this repository whose source commit is the tracked commit or a descendant.
 - **Rolled back** means a previously verified deployment was replaced by a revision older than the tracked commit.
@@ -131,7 +139,7 @@ A matching release in the selected production environment counts as **Deployed**
 
 Open PRs use the current **Branch head** from the PR. A push triggers a check of the new commit on the next refresh. After merge, the dashboard switches to the verified merge commit, including squash merges. A draft, a PR closed without merging or a missing merge commit cannot establish release evidence. **Branch snapshot** pins a specific revision independently of PR status. If GitHub reports that the repository or PR cannot be found, confirm the selected GitHub account can access that private repository. A successful Azure connection only verifies access to release and build data.
 
-The check uses the latest successful deployment, one preceding success when available and previous evidence for this revision. It does not search the full release archive. A pending result alone cannot rule out a historical deployment.
+The check uses the latest successful deployment, one preceding success when available and previous evidence for this revision. It does not search the full release archive. An outstanding result alone cannot rule out a historical deployment.
 
 See the [setup design](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=77-10095), [environment results](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=77-10425) and [interactive examples](http://127.0.0.1:6006/?path=/story/patterns-azure-devops-releases--released).
 

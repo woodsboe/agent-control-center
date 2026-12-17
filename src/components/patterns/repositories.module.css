@@ -77,3 +77,8 @@
   white-space: pre-wrap;
   user-select: all;
 }
+
+.local {
+  display: grid;
+  gap: var(--spacing-xxs);
+}

@@ -102,3 +102,52 @@
 .rename > div {
   flex: 1 1 232px;
 }
+
+button.disclosure {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--spacing-xxs);
+  min-height: 24px;
+  color: var(--color-text-primary);
+  font: var(--type-caption);
+  border-radius: var(--radius-sm);
+}
+button.disclosure svg {
+  color: var(--color-text-secondary);
+  flex: none;
+}
+button.disclosure[data-hovered] {
+  color: var(--color-accent);
+}
+.panel h4.repository {
+  flex: 1;
+  min-width: 0;
+  font: var(--type-label);
+}
+.environments {
+  border-top: 1px solid var(--color-border-default);
+  padding-top: var(--spacing-xs);
+}
+.environment {
+  font: var(--type-caption);
+}
+.environment a,
+.repositoryLink a {
+  font: var(--type-caption);
+}
+.repositoryLink {
+  display: inline-flex;
+}
+.repositoryLink svg,
+.environment svg {
+  color: var(--color-text-secondary);
+}
+.panel .provider {
+  color: var(--color-text-secondary);
+  font: var(--type-caption);
+}
+.details {
+  padding: var(--spacing-xs) 0;
+  border-top: 1px solid var(--color-border-default);
+}

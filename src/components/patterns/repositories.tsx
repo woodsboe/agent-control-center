@@ -11,6 +11,8 @@ import {
   type RepositoryState,
   type Checkout,
 } from '@/domain/repositories';
+import { remoteStaleMs, type RemoteState } from '@/domain/remote';
+import { GitDisclosure } from './git-disclosure';
 import type { Terminal } from '@/domain/git';
 import type { Assignment } from '@/domain/types';
 import type { DeveloperToolsProps } from './developer-tools';
@@ -184,10 +186,57 @@ function CheckoutDetails({
   );
 }
 
+// A second checkout can still be pinned to the original Git revision. Preserve
+// its controls locally without presenting it as another deployment target.
+function deploymentCards(groups: Map<string, Checkout[]>, remotes: Record<string, RemoteState>) {
+  const prs: Checkout[] = [];
+  const other: Checkout[] = [];
+  for (const items of groups.values()) {
+    const targets = new Set(
+      items.flatMap((item) => {
+        const config = remotes[item.id]?.config;
+        return config &&
+          config.deployment.provider !== 'none' &&
+          config.deployment.provider !== 'unconfigured'
+          ? [config.url.toLowerCase()]
+          : [];
+      }),
+    );
+    for (const item of items) {
+      const state = remotes[item.id];
+      const config = state?.config;
+      if (config?.pr || (config && state.git?.pr && !state.git.ambiguous)) prs.push(item);
+      else if (
+        config
+          ? config.deployment.provider !== 'unconfigured' || !targets.has(config.url.toLowerCase())
+          : state?.prChoices?.length
+      )
+        other.push(item);
+    }
+  }
+  return [...prs, ...other];
+}
+
+function localSummary(items: Checkout[], repositories: number) {
+  const worktrees = items.filter((item) => item.linked).length;
+  const changes = items.reduce((total, item) => total + (item.error ? 0 : (item.changed ?? 0)), 0);
+  const missing = items.filter((item) => item.error).length;
+  return [
+    repositoryCount(repositories),
+    worktrees && (worktrees === 1 ? '1 worktree' : worktrees + ' worktrees'),
+    changes && (changes === 1 ? '1 changed file' : changes + ' changed files'),
+    missing && missing + ' unavailable',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 export function Repositories({ task, client, preference, now }: GitProps) {
   const [data, setData] = useState<RepositoryState>();
   const [error, setError] = useState('');
   const [folderError, setFolderError] = useState('');
+  const [localOpen, setLocalOpen] = useState<boolean>();
+  const root = useRef<HTMLDivElement>(null);
   const [adding, setAdding] = useState(false);
   const [path, setPath] = useState('');
   const [role, setRole] = useState('');
@@ -220,7 +269,10 @@ export function Repositories({ task, client, preference, now }: GitProps) {
         if (controller.signal.aborted) return;
         setData(result);
         setError('');
-        if (change.action === 'link') closeForm();
+        if (change.action === 'link') {
+          setLocalOpen(true);
+          closeForm();
+        }
         if (change.action === 'unlink') requestAnimationFrame(() => trigger.current?.focus());
       } catch (reason) {
         if (controller.signal.aborted) return;
@@ -255,6 +307,67 @@ export function Repositories({ task, client, preference, now }: GitProps) {
   const refreshing = pending === 'refresh' || tracking.pending === 'refresh';
   const busy = !!pending || !!tracking.pending;
   const groups = Map.groupBy(data?.repositories ?? [], (item) => item.mainPath);
+  const remotes = tracking.details?.remotes ?? {};
+  const cards = deploymentCards(groups, remotes);
+  const cardIds = new Set(cards.map((item) => item.id));
+  const openPRs = new Set(
+    cards.flatMap((item) => {
+      const { git, checkedAt, error, stale } = remotes[item.id];
+      return git?.pr?.state === 'open' &&
+        !git.ambiguous &&
+        !error &&
+        !stale &&
+        checkedAt &&
+        now - checkedAt < remoteStaleMs
+        ? [git.pr.url]
+        : [];
+    }),
+  ).size;
+  const expanded =
+    localOpen ?? (cards.length === 0 && (!client.remote || !!tracking.details || !!tracking.error));
+  const summary = groups.size ? tracking.details?.summary : undefined;
+
+  function remote(item: Checkout, local = false) {
+    const state = remotes[item.id];
+    if (!client.remote || !state) return null;
+    return (
+      <RemoteTracking
+        item={item}
+        now={now}
+        local={local}
+        client={client.remote}
+        state={state}
+        busy={busy}
+        change={async (action) => {
+          await tracking.change(action);
+          // Saving can move a card between the deployment list and its checkout.
+          if (action.action === 'remove' || action.config.deployment.provider === 'unconfigured')
+            setLocalOpen(true);
+          requestAnimationFrame(() =>
+            root.current
+              ?.querySelector<HTMLButtonElement>(
+                '[data-tracking="' + CSS.escape(item.id) + '"] button',
+              )
+              ?.focus(),
+          );
+        }}
+      />
+    );
+  }
+  const refresh = (
+    <Button
+      size="sm"
+      variant="ghost"
+      aria-busy={refreshing}
+      isDisabled={busy}
+      onPress={() => {
+        void inspect({ action: 'refresh' });
+        void tracking.change({ action: 'refresh' });
+      }}
+    >
+      {refreshing ? 'Refreshing…' : 'Refresh'}
+    </Button>
+  );
   const link = (
     <Button
       ref={trigger}
@@ -267,7 +380,7 @@ export function Repositories({ task, client, preference, now }: GitProps) {
     </Button>
   );
   return (
-    <div className={s.stack}>
+    <div ref={root} className={s.stack}>
       {error && (
         <div role="alert">
           {error}{' '}
@@ -278,27 +391,26 @@ export function Repositories({ task, client, preference, now }: GitProps) {
       )}
       {!data && !error && <span role="status">Checking local repositories…</span>}
       {tracking.error && <span role="alert">{tracking.error}</span>}
-      {groups.size > 0 && tracking.details?.summary && (
-        <ProductionStatus summary={tracking.details.summary} now={now} />
-      )}
-      {groups.size > 0 && (
-        <div className={s.heading}>
-          <h3>{repositoryCount(groups.size)}</h3>
-          <div className={s.actions}>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-busy={refreshing}
-              isDisabled={busy}
-              onPress={() => {
-                void inspect({ action: 'refresh' });
-                void tracking.change({ action: 'refresh' });
-              }}
-            >
-              {refreshing ? 'Refreshing…' : 'Refresh'}
-            </Button>
-            {!adding && link}
+      {summary && <ProductionStatus {...{ summary, now, openPRs, refresh }} />}
+      {cards.map((item) => (
+        <section key={item.id} aria-label={item.repository}>
+          {remote(item)}
+        </section>
+      ))}
+      {data && groups.size > 0 && (
+        <div className={s.local}>
+          <div className={s.heading}>
+            <GitDisclosure
+              label="Local repositories"
+              expanded={expanded}
+              toggle={() => setLocalOpen(!expanded)}
+            />
+            <div className={s.actions}>
+              {!summary && refresh}
+              {!adding && link}
+            </div>
           </div>
+          <span className={s.small}>{localSummary(data.repositories, groups.size)}</span>
         </div>
       )}
       {data && !groups.size && !adding && (
@@ -365,8 +477,15 @@ export function Repositories({ task, client, preference, now }: GitProps) {
         </form>
       )}
       {data &&
+        expanded &&
         [...groups].map(([mainPath, items]) => (
-          <section key={mainPath} aria-label={items[0].repository} className={s.panel}>
+          <section
+            key={mainPath}
+            aria-label={
+              (items.some((item) => cardIds.has(item.id)) ? 'Local ' : '') + items[0].repository
+            }
+            className={s.panel}
+          >
             {items.map((item, index) => (
               <CheckoutDetails
                 key={item.id}
@@ -374,19 +493,7 @@ export function Repositories({ task, client, preference, now }: GitProps) {
                 first={index === 0}
                 terminals={data.terminals}
                 {...{ client, preference, now }}
-                remote={
-                  client.remote &&
-                  tracking.details?.remotes[item.id] && (
-                    <RemoteTracking
-                      item={item}
-                      now={now}
-                      client={client.remote}
-                      state={tracking.details.remotes[item.id]}
-                      busy={busy}
-                      change={tracking.change}
-                    />
-                  )
-                }
+                remote={!cardIds.has(item.id) && remote(item, true)}
                 disabled={busy}
                 unlink={() => inspect({ action: 'unlink', id: item.id })}
               />

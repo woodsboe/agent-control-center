@@ -89,6 +89,8 @@ export type DeploymentEvidence = {
 export type ProductionSummary = {
   status: DeploymentStatus | 'partial';
   live: number;
+  /** Services deployed to production, including those verified live. */
+  deployed?: number;
   total: number;
   checkedAt?: number;
   /** Latest check confirming that a required revision still needs deployment. */

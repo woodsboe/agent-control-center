@@ -219,7 +219,7 @@ test('link local Git work, keep terminal preferences and recover a removed check
     await folder.press('Enter');
     await expect(drawer.getByText('Main checkout')).toBeVisible();
     await expect(drawer.getByRole('region')).toHaveCount(1);
-    await expect(drawer.getByText('1 repository')).toBeVisible();
+    await expect(drawer.getByText('1 repository · 1 worktree')).toBeVisible();
     await drawer.getByRole('button', { name: 'Open in Warp' }).first().click();
     await expect.poll(() => launches.length).toBe(1);
     expect(launches[0]).toMatchObject({
@@ -256,7 +256,7 @@ test('link local Git work, keep terminal preferences and recover a removed check
     git('switch', '-q', '-c', 'next');
     git('worktree', 'remove', worktree);
     await drawer.getByRole('button', { name: 'Refresh' }).click();
-    await expect(drawer.getByText('1 changed file')).toBeVisible();
+    await expect(drawer.getByText('1 changed file', { exact: true })).toBeVisible();
     await expect(drawer.getByText(/When linked · main/)).toBeVisible();
     await expect(drawer.getByRole('alert')).toContainText('Folder missing.');
     await expect(drawer.getByText(/Last checked/)).toBeVisible();
@@ -560,7 +560,7 @@ test('manage GitHub owners without entering a token in the browser', async ({ pa
   await expect(panel.getByRole('button', { name: 'Manage Default token' })).toBeVisible();
 });
 
-test('show each repository’s GitHub connection without opening Edit', async ({
+test('show each GitHub connection only in its repository’s deployment details', async ({
   page,
 }, testInfo) => {
   const { execFileSync } = await import('node:child_process');
@@ -607,11 +607,17 @@ test('show each repository’s GitHub connection without opening Edit', async ({
     const drawer = page.getByRole('dialog', { name: 'Assignment details' });
     await drawer.getByRole('tab', { name: 'Git & deployments' }).click();
     const repository = (name: string) => drawer.getByRole('region', { name, exact: true });
-    await expect(repository('web').getByText('Project account · Personal · @jules')).toBeVisible();
-    await expect(
-      repository('service').getByText('Owner account · Studio North · @acme'),
-    ).toBeVisible();
-    await expect(repository('docs').getByText('Default account · Original token')).toBeVisible();
+    for (const [name, account] of [
+      ['web', 'GitHub · Project account · Personal · @jules'],
+      ['service', 'GitHub · Owner account · Studio North · @acme'],
+      ['docs', 'GitHub · Default account · Original token'],
+    ]) {
+      const card = repository(name);
+      await expect(card.getByRole('link', { name: 'GitHub' })).toBeVisible();
+      await expect(card.getByText(account)).toHaveCount(0);
+      await card.getByRole('button', { name: 'Deployment details' }).click();
+      await expect(card.getByText(account)).toBeVisible();
+    }
     await expect(drawer.getByRole('textbox', { name: 'Repository URL' })).toHaveCount(0);
     await repository('web').screenshot({ path: testInfo.outputPath('github-account-card.png') });
     await page.setViewportSize({ width: 360, height: 800 });
@@ -717,7 +723,8 @@ test('choose independent Azure DevOps and Vercel accounts for one project folder
     const drawer = page.getByRole('dialog', { name: 'Assignment details' });
     await drawer.getByRole('tab', { name: 'Git & deployments' }).click();
     const card = drawer.getByRole('region', { name: 'storefront', exact: true });
-    await expect(card.getByText('Organization account · Studio · org')).toBeVisible();
+    await card.getByRole('button', { name: 'Deployment details' }).click();
+    await expect(card.getByText('Azure Repos · Organization account · Studio · org')).toBeVisible();
     await expect(card.getByText('Vercel · Team account · Hosting · team_Example')).toBeVisible();
     await card.screenshot({ path: testInfo.outputPath('provider-accounts.png') });
 
@@ -744,7 +751,10 @@ test('choose independent Azure DevOps and Vercel accounts for one project folder
       .filter({ has: page.getByRole('button', { name: /Vercel account/ }) })
       .screenshot({ path: testInfo.outputPath('provider-overrides.png') });
     await save.click();
-    await expect(card.getByText('Project account · Work · Original token')).toBeVisible();
+    await card.getByRole('button', { name: 'Deployment details' }).click();
+    await expect(
+      card.getByText('Azure Repos · Project account · Work · Original token'),
+    ).toBeVisible();
     await expect(card.getByText('Vercel · Project account · Personal · personal')).toBeVisible();
     const request = { action: 'configure', taskId: task_id, id, config, reuseDeployment: true };
     expect(sent[0]).toEqual({
@@ -762,7 +772,8 @@ test('choose independent Azure DevOps and Vercel accounts for one project folder
     await azure.click();
     await option('Automatic');
     await save.click();
-    await expect(card.getByText('Organization account · Studio · org')).toBeVisible();
+    await card.getByRole('button', { name: 'Deployment details' }).click();
+    await expect(card.getByText('Azure Repos · Organization account · Studio · org')).toBeVisible();
     await expect(card.getByText('Vercel · Project account · Personal · personal')).toBeVisible();
     expect(sent[1]).toEqual({ ...request, azureAccount: null });
   } finally {
@@ -922,6 +933,10 @@ test('check a GitHub PR and a branch snapshot across Azure release environments'
       azureAccount,
       config: { url, pr: 284, commit: null, branch: null, deployment },
     });
+    const details = button('Deployment details');
+    await expect(details).toHaveAttribute('aria-expanded', 'false');
+    await expect(card.getByRole('link', { name: 'Build 20261215.1' })).toHaveCount(0);
+    await details.click();
     await expect(
       card.getByText('Azure DevOps · Project account · Studio North · org'),
     ).toBeVisible();
@@ -932,12 +947,12 @@ test('check a GitHub PR and a branch snapshot across Azure release environments'
       'href',
       releaseUrl,
     );
-    await expect(integration.getByRole('link', { name: 'Build 20261215.1' })).toHaveAttribute(
+    await expect(card.getByRole('link', { name: 'Build 20261215.1' })).toHaveAttribute(
       'href',
       buildUrl,
     );
     await expect(environment('Preproduction')).toContainText('Deploying');
-    await expect(environment('Production')).toContainText('Pending');
+    await expect(environment('Production')).toContainText('Outstanding');
     await expect(card.getByText('Live', { exact: true })).toHaveCount(0);
     await card.screenshot({ path: testInfo.outputPath('azure-release-pr.png') });
 
@@ -948,7 +963,7 @@ test('check a GitHub PR and a branch snapshot across Azure release environments'
     await button('Save and check').click();
     await expect(card.getByText(/Branch · release\/summer · 8b19c74/)).toBeVisible();
     await expect(environment('Production')).toContainText('Released');
-    await expect(card.getByText('Deployed', { exact: true })).toBeVisible();
+    await expect(card.getByText('Released', { exact: true })).toHaveCount(3);
     await expect(card.getByText('Live', { exact: true })).toHaveCount(0);
     expect(changes[1]).toEqual({
       ...request,

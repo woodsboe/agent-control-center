@@ -232,11 +232,15 @@ export const RemovedConnections: Story = {
 export const MatchedAccounts: Story = {
   parameters: design(
     'ProviderMatch',
-    'Read the organization and team matches directly on the repository card.',
+    'Expand Deployment details to compare the Azure Repos organization and Vercel team.',
   ),
   render: () => evidence(tracked),
   play: async ({ canvas }) => {
-    await expect(canvas.getByText('Organization account · Studio North · org')).toBeVisible();
+    await expect(canvas.queryByText(/account ·/)).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole('button', { name: 'Deployment details' }));
+    await expect(
+      canvas.getByText('Azure Repos · Organization account · Studio North · org'),
+    ).toBeVisible();
     await expect(canvas.getByText('Vercel · Team account · Hosting · team_Example')).toBeVisible();
   },
 };
@@ -244,7 +248,10 @@ export const ProjectAccounts: Story = {
   parameters: design('ProviderProject', 'Explicit folder choices override both automatic matches.'),
   render: () => evidence({ ...tracked, ...original }),
   play: async ({ canvas }) => {
-    await expect(canvas.getByText('Project account · Client · Original token')).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Deployment details' }));
+    await expect(
+      canvas.getByText('Azure Repos · Project account · Client · Original token'),
+    ).toBeVisible();
     await expect(
       canvas.getByText('Vercel · Project account · Personal · Original token'),
     ).toBeVisible();
@@ -265,7 +272,10 @@ export const DefaultAccounts: Story = {
       },
     }),
   play: async ({ canvas }) => {
-    await expect(canvas.getByText('Default account · Client · Original token')).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Deployment details' }));
+    await expect(
+      canvas.getByText('Azure Repos · Default account · Client · Original token'),
+    ).toBeVisible();
     await expect(
       canvas.getByText('Vercel · Default account · Personal · Original token'),
     ).toBeVisible();
