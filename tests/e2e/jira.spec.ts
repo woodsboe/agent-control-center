@@ -1,6 +1,58 @@
 import { expect, test } from '@playwright/test';
 import { example } from '../../src/design/example';
 
+test('filter outstanding Jira candidates, including completed local work in Assignments', async ({
+  page,
+}, testInfo) => {
+  const now = Date.now();
+  const sample = example(now);
+  const [untracked, staging, deployed, , completed, other] = sample.assignments;
+  for (const issue of [untracked, staging, deployed, completed])
+    issue.jira!.status = 'Release Candidate';
+  for (const issue of [staging, completed, other]) {
+    issue.git = { repositories: 1, worktrees: 0 };
+    issue.production = { status: 'staging', live: 0, total: 1, outstandingCheckedAt: now };
+  }
+  deployed.git = { repositories: 1, worktrees: 0 };
+  deployed.production = { status: 'deployed', live: 0, total: 1, checkedAt: now };
+  for (const run of sample.runs) if (run.taskId === completed.id) run.stage = 'completed';
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(sample) + '\n\n',
+    }),
+  );
+  await page.goto('/');
+  const label = 'Release candidates awaiting production';
+  const filter = page.getByRole('checkbox', { name: label });
+  const toggle = page.getByText(label, { exact: true });
+  const search = page.getByRole('searchbox');
+  await expect(filter).not.toBeChecked();
+  await toggle.click();
+  await expect(page.getByText('1 match')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^VER-218 ·/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Assignments', exact: true }).click();
+  await toggle.click();
+  await expect(page.getByText('2 matches')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^VER-204 ·/ })).toBeVisible();
+  await expect(page.getByText('Jira · Release Candidate')).toHaveCount(2);
+  await expect(page.getByText(/Production · Deployed/)).toHaveCount(0);
+  await search.fill('VER-218');
+  await expect(page.getByText('1 match')).toBeVisible();
+  await page.getByRole('main').screenshot({ path: testInfo.outputPath('awaiting-production.png') });
+  await page.getByRole('button', { name: 'Use dark mode' }).click();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(filter).toBeChecked();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await page.screenshot({ path: testInfo.outputPath('awaiting-production-mobile.png') });
+  await search.fill('MON-142');
+  await expect(page.getByText('Unverified deployments are hidden.')).toBeVisible();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(filter).not.toBeChecked();
+  await expect(search).toHaveValue('');
+  await expect(page.getByRole('button', { name: /^MON-142 ·/ })).toBeVisible();
+});
+
 test('distinguish Jira release candidates from production evidence on assignment rows', async ({
   page,
 }, testInfo) => {

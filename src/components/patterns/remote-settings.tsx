@@ -1,6 +1,6 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { Badge, Button, Select, TextField } from '@/components/ui';
+import { useEffect, useId, useState } from 'react';
+import { Badge, Button, Checkbox, Select, TextField } from '@/components/ui';
 import { githubRepositoryOwner, hasGitHubConnection } from '@/domain/github';
 import {
   azureOrganization,
@@ -123,7 +123,10 @@ type FormProps = {
   client: RemoteClient;
   state?: RemoteState;
   pending: boolean;
-  save: (config?: RemoteConfig, accounts?: AccountChanges) => Promise<void>;
+  save: (
+    config?: RemoteConfig,
+    options?: AccountChanges & { reuseDeployment?: boolean },
+  ) => Promise<void>;
   cancel: () => void;
 };
 const options = [
@@ -148,11 +151,15 @@ function providerPreview(settings: RemoteConnections, provider: AccountProvider,
 
 export function RemoteForm({ item, client, state, save, cancel, pending }: FormProps) {
   const config = state?.config;
-  const previous = config?.deployment;
+  const previous = config?.deployment ?? state?.folderDeployment;
   const vercel = previous?.provider === 'vercel' ? previous : undefined;
   const releases = previous?.provider === 'azure-releases' ? previous : undefined;
-  const [url, setUrl] = useState(config?.url ?? state?.suggestion?.url ?? '');
-  const [mode, setMode] = useState(config?.pr ? 'pr' : config?.trackBranch ? 'branch' : 'commit');
+  const initialUrl = config?.url ?? state?.suggestion?.url ?? '';
+  const [url, setUrl] = useState(initialUrl);
+  const prChoices = url.trim() === initialUrl ? state?.prChoices : undefined;
+  const [mode, setMode] = useState(
+    config?.pr || prChoices?.length ? 'pr' : config?.trackBranch ? 'branch' : 'commit',
+  );
   const [repin, setRepin] = useState(false);
   const [pr, setPR] = useState(String(config?.pr ?? state?.git?.pr?.number ?? ''));
   const [branch, setBranch] = useState((config ? config.branch : item.originalBranch) ?? '');
@@ -164,6 +171,9 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
         : item.originalCommit) ?? '',
   );
   const [source, setSource] = useState<string>(previous?.provider ?? 'unconfigured');
+  const canReuse = source !== 'unconfigured' && source !== 'none';
+  const [reuse, setReuse] = useState(state?.reuseDeployment ?? true);
+  const reuseHint = useId();
   const [project, setProject] = useState(vercel?.projectId ?? '');
   const [team, setTeam] = useState(vercel?.teamId ?? '');
   const [domain, setDomain] = useState(vercel?.domain ?? '');
@@ -223,7 +233,25 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
   );
   const canLoad = 'owner' in releaseAccess && !releaseAccess.unavailable;
   const incomplete =
-    azureReleases && (!canLoad || !pipeline?.artifactAlias || !pipeline.productionEnvironmentId);
+    (mode === 'pr' && !!prChoices?.length && !pr.trim()) ||
+    (azureReleases && (!canLoad || !pipeline?.artifactAlias || !pipeline.productionEnvironmentId));
+
+  function changeRepository(value: string) {
+    setUrl(value);
+    if (url.trim() !== initialUrl || value.trim() === initialUrl) return;
+    if (state?.detectedPr || prChoices?.length) setPR('');
+    // A folder default applies only to the repository it was saved for.
+    const inherited = state?.reuseDeployment || (!config && state?.folderDeployment);
+    if (!inherited) return;
+    setSource('unconfigured');
+    setProject('');
+    setTeam('');
+    setDomain('');
+    setEndpoint('');
+    setReleaseOrg('');
+    setReleaseProject('');
+    setPipeline(undefined);
+  }
   function accountPicker(provider: Provider) {
     if (!settings) return null;
     const account = selection(provider);
@@ -327,6 +355,7 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
               azureAccount:
                 gitProvider === 'azure' || azureReleases ? changes.azureAccount : undefined,
               vercelAccount: source === 'vercel' ? changes.vercelAccount : undefined,
+              reuseDeployment: canReuse ? reuse : undefined,
             },
       );
     } catch (reason) {
@@ -356,7 +385,7 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
             autoFocus
             label="Repository URL"
             value={url}
-            onChange={setUrl}
+            onChange={changeRepository}
             placeholder="https://github.com/owner/repository"
           />
           {active.length > 0 &&
@@ -387,13 +416,31 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
             ]}
           />
           {mode === 'pr' ? (
-            <TextField
-              {...input}
-              label="Pull request number"
-              value={pr}
-              onChange={setPR}
-              placeholder="284"
-            />
+            <div className={s.group}>
+              <TextField
+                {...input}
+                label="Pull request number"
+                value={pr}
+                onChange={setPR}
+                placeholder="284"
+              />
+              {!!prChoices?.length && (
+                <div className={s.inline} role="group" aria-label="Pull requests from deliverables">
+                  {prChoices.map((number) => (
+                    <Button
+                      key={number}
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={busy}
+                      onPress={() => setPR(String(number))}
+                    >
+                      PR #{number}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
           ) : mode === 'branch' ? (
             <>
               <TextField
@@ -538,6 +585,22 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
                 Refresh endpoints
               </Button>
             </>
+          )}
+          {canReuse && (
+            <div className={s.group}>
+              <Checkbox
+                isSelected={reuse}
+                onChange={setReuse}
+                isDisabled={busy}
+                aria-describedby={reuseHint}
+              >
+                Reuse for this project folder
+              </Checkbox>
+              <span id={reuseHint} className={s.small}>
+                Other assignments in this folder can reuse these deployment settings. Each PR is
+                checked separately.
+              </span>
+            </div>
           )}
           {!active.length && connections.error && <span role="alert">{connections.error}</span>}
         </>

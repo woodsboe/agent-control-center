@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { GitInfo } from '../../src/domain/git';
 import type { RepositoryLink } from '../../src/domain/types';
 import type { connect } from './database';
-import { events, repositoryLinks as links, runs, tasks } from './schema';
+import { events, repositoryLinks as links, runs, settings, tasks } from './schema';
 
 export const repositoryRole = z
   .string()
@@ -115,6 +115,9 @@ export function repositoryStore({ sqlite, db }: ReturnType<typeof connect>) {
       .where(and(eq(links.taskId, taskId), eq(links.id, id)))
       .run();
     if (!removed.changes) return false;
+    db.delete(settings)
+      .where(eq(settings.name, 'skipDetection:' + id))
+      .run();
     record(taskId, 'Unlinked Git checkout');
     return true;
   }

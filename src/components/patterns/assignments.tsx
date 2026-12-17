@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import {
   Badge,
   Button,
+  Checkbox,
   IconButton,
   SearchField,
   Select,
@@ -29,6 +30,7 @@ import {
   sessionLabel,
   initialFilter,
   filterWork,
+  isReleaseCandidate,
   type Work,
   type Filters,
 } from '@/domain/view';
@@ -41,9 +43,17 @@ import { Repositories } from './repositories';
 import { productionLabel } from './production-status';
 import s from './patterns.module.css';
 
-type FilterProps = { value: Filters; onChange: (f: Filters) => void; agents: AgentSession[] };
-export function FilterBar({ value, onChange, agents }: FilterProps) {
-  const change = (key: keyof Filters) => (v: string) => onChange({ ...value, [key]: v });
+type FilterProps = {
+  value: Filters;
+  onChange: (f: Filters) => void;
+  agents: AgentSession[];
+  resultCount: number;
+};
+export function FilterBar({ value, onChange, agents, resultCount }: FilterProps) {
+  const change =
+    <K extends keyof Filters>(key: K) =>
+    (v: Filters[K]) =>
+      onChange({ ...value, [key]: v });
   const choices = (all: string, values: readonly string[]) => [
     { id: 'all', label: all },
     ...values.map((id) => ({ id, label: label(id) })),
@@ -113,6 +123,14 @@ export function FilterBar({ value, onChange, agents }: FilterProps) {
         ].map((i) => ({ ...i, label: (i.id === value.sort ? '✓ ' : '') + i.label }))}
         onAction={change('sort')}
       />
+      <div className={s.releaseFilter}>
+        <Checkbox isSelected={value.awaitingProduction} onChange={change('awaitingProduction')}>
+          Release candidates awaiting production
+        </Checkbox>
+        <span role="status">
+          {value.awaitingProduction && (resultCount === 1 ? '1 match' : resultCount + ' matches')}
+        </span>
+      </div>
     </div>
   );
 }
@@ -131,7 +149,7 @@ export function AssignmentRow({
   const { contributions: runs, primaryRun: main, agentCount } = task;
   const jiraKey = task.jira?.key ?? task.jiraKey;
   const jiraStatus = task.jira?.status;
-  const candidate = jiraStatus === 'Release Candidate';
+  const candidate = isReleaseCandidate(task);
   const canStart =
     !task.complete &&
     task.jiraKey &&
@@ -219,10 +237,15 @@ export function AssignmentList({
   empty?: React.ReactNode;
 }) {
   const [filters, setFilters] = useState(initialFilter);
-  const result = filterWork(items, filters);
+  const result = filterWork(items, filters, now);
   return (
     <div className={s.list}>
-      <FilterBar value={filters} onChange={setFilters} agents={agents} />
+      <FilterBar
+        value={filters}
+        onChange={setFilters}
+        agents={agents}
+        resultCount={result.length}
+      />
       {result.length ? (
         <div className={s.table}>
           <div className={s.gridRow} aria-hidden="true">
@@ -243,7 +266,13 @@ export function AssignmentList({
           </ul>
         </div>
       ) : items.length ? (
-        <EmptyState title="No matching assignments" icon={<ListTodo size={22} />}>
+        <EmptyState
+          title="No matching assignments"
+          icon={<ListTodo size={22} />}
+          description={
+            filters.awaitingProduction ? 'Unverified deployments are hidden.' : undefined
+          }
+        >
           <Button variant="secondary" onPress={() => setFilters(initialFilter)}>
             Clear filters
           </Button>

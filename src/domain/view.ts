@@ -1,4 +1,5 @@
 import { assignmentProject } from './projects';
+import { remoteStaleMs } from './remote';
 import type { AgentSession, Assignment, Run, Snapshot, Execution } from './types';
 export type Contribution = Run & { agent?: AgentSession };
 export interface Work extends Assignment {
@@ -52,6 +53,7 @@ export const executionStates: Execution[] = [
 ];
 export const initialFilter = {
   query: '',
+  awaitingProduction: false,
   stage: 'all',
   state: 'all',
   agent: 'all',
@@ -59,11 +61,27 @@ export const initialFilter = {
   sort: 'recent',
 };
 export type Filters = typeof initialFilter;
-export function filterWork(items: Work[], f: Filters) {
+export function isReleaseCandidate(task: Assignment) {
+  return task.jira?.status === 'Release Candidate';
+}
+
+function awaitingProduction(task: Assignment, now: number) {
+  // The live feed may disconnect while the assignment list remains open.
+  const checkedAt = task.production?.outstandingCheckedAt;
+  return (
+    isReleaseCandidate(task) &&
+    checkedAt !== undefined &&
+    checkedAt <= now &&
+    now - checkedAt < remoteStaleMs
+  );
+}
+
+export function filterWork(items: Work[], f: Filters, now = Date.now()) {
   const filtersRuns = f.agent !== 'all' || f.state !== 'all';
   return items
     .filter(
       (t) =>
+        (!f.awaitingProduction || awaitingProduction(t, now)) &&
         (f.source === 'all' || (f.source === 'jira') === !!t.jiraKey) &&
         [
           t.title,

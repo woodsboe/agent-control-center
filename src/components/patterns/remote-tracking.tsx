@@ -108,10 +108,10 @@ export function RemoteTracking({
           {...{ item, client, state }}
           pending={busy}
           cancel={close}
-          save={async (config, accounts) => {
+          save={async (config, options) => {
             await change(
               config
-                ? { action: 'configure', id: item.id, config, ...accounts }
+                ? { action: 'configure', id: item.id, config, ...options }
                 : { action: 'remove', id: item.id },
             );
             close();
@@ -131,6 +131,9 @@ export function RemoteTracking({
                 access={suggestion.provider === 'github' ? state.githubAccess : state.azureAccess}
                 preview
               />
+            )}
+            {!!state.prChoices?.length && (
+              <span className={s.small}>Multiple PRs found. Choose one in Track remote.</span>
             )}
           </div>
           <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => setEditing(true)}>

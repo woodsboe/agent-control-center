@@ -28,6 +28,7 @@ import type {
 } from '../domain/remote';
 import { isLocal } from './api';
 import { azureReleaseOptions } from './azure-releases';
+import { deliverablePRs, discoverTracking } from './deliverable-tracking';
 import { azureReleaseProject, deploymentConfigSchema } from './deployments';
 import {
   editConnections,
@@ -35,7 +36,7 @@ import {
   isAllowedEndpoint,
   readRemoteToken,
 } from './remote-connections';
-import { branchSchema, localRemote, parseRemote, RemoteGitError, shaSchema } from './remote-git';
+import { branchSchema, parseRemote, RemoteGitError, shaSchema } from './remote-git';
 import { pinRemoteBranch, refreshRemotes } from './remote-sync';
 
 // Origin suggestions are sanitized separately. Reject credentials, query strings
@@ -109,6 +110,7 @@ const requestSchema = z.discriminatedUnion('action', [
     taskId,
     id,
     config,
+    reuseDeployment: z.boolean().optional(),
     githubAccount: z.strictObject({ owner: githubOwner }).nullish(),
     azureAccount: providerAccount('azure'),
     vercelAccount: providerAccount('vercel'),
@@ -215,18 +217,7 @@ function checkAccounts(db: Tracker, action: Configure) {
     return fail(400, new ProviderAccountUnavailableError('vercel').message);
 }
 
-async function details(db: Tracker, taskId: string, signal: AbortSignal): Promise<RemoteDetails> {
-  const configured = new Set(db.remoteMappings(taskId).map(({ remote }) => remote.id));
-  const links = db.repositories(taskId).filter((link) => !configured.has(link.id));
-  const remotes: RemoteDetails['remotes'] = {};
-  for (let i = 0; i < links.length; i += 4) {
-    signal.throwIfAborted();
-    await Promise.all(
-      links.slice(i, i + 4).map(async (link) => {
-        remotes[link.id] = { suggestion: await localRemote(link.path) };
-      }),
-    );
-  }
+function details(db: Tracker, taskId: string, remotes: RemoteDetails['remotes']): RemoteDetails {
   // Another tab can unlink or configure a checkout while Git is running.
   const current = db.repositories(taskId);
   const rows = db.remoteMappings(taskId);
@@ -326,19 +317,28 @@ export async function remote(req: Request) {
             if (failed) return failed;
           }
           await refreshRemotes(db, [
-            db.configureRemote(action.id, action.config, action.githubAccount, {
-              azure: action.azureAccount,
-              vercel: action.vercelAccount,
-            }),
+            db.configureRemote(
+              action.id,
+              action.config,
+              action.githubAccount,
+              {
+                azure: action.azureAccount,
+                vercel: action.vercelAccount,
+              },
+              action.reuseDeployment,
+            ),
           ]);
         } else db.removeRemote(action.id);
-      } else if (action.action === 'refresh') {
+      }
+      const candidates = deliverablePRs(db, action.taskId).get(action.taskId) ?? [];
+      const previews = await discoverTracking(db, action.taskId, candidates, req.signal);
+      if (action.action === 'refresh') {
         await refreshRemotes(
           db,
           db.remoteMappings(action.taskId).map((row) => row.remote),
         );
       }
-      return json(await details(db, action.taskId, req.signal));
+      return json(details(db, action.taskId, previews));
     } finally {
       db.close();
     }

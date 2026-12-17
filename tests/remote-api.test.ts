@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { inspectCheckout } from '../packages/local/git';
 import { openTracker, type Tracker } from '../packages/tracker';
 import { POST } from '../src/app/api/remote/route';
 import {
@@ -24,6 +25,10 @@ import {
 } from '../src/server/remote-git';
 import { pollRemotes } from '../src/server/remote-sync';
 
+vi.mock(import('../packages/local/git'), async (original) => ({
+  ...(await original()),
+  inspectCheckout: vi.fn(),
+}));
 vi.mock(import('../src/server/remote-git'), async (original) => ({
   ...(await original()),
   localRemote: vi.fn(),
@@ -109,6 +114,16 @@ function configure(changes: Partial<RemoteConfig> = {}, link = id) {
   return request('configure', { id: link, config: { ...config, ...changes } });
 }
 
+function deliver(runId: string, link: string) {
+  db.callTool('add_deliverable', { run_id: runId, label: 'Review', url: link });
+}
+
+async function linkWorktree(runId: string, mainPath = checkout.mainPath) {
+  const path = '/worktrees/' + runId;
+  vi.mocked(inspectCheckout).mockResolvedValueOnce({ ...checkout, path, mainPath, linked: true });
+  return (await db.callTool('link_repository', { run_id: runId, path })).repository_id;
+}
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'acc-remote-'));
   vi.stubEnv('ACC_DATA_DIR', dir);
@@ -181,6 +196,189 @@ it('limits setup and suggestions to local requests and linked paths, with no cre
   });
   expect(readRemoteToken).not.toHaveBeenCalled();
   expect(git).not.toHaveBeenCalled();
+});
+
+it('detects a registered PR on the same run’s worktree and preserves the manual checkout', async () => {
+  const manual = {
+    ...config,
+    branch: 'develop',
+    deployment: { provider: 'unconfigured' as const },
+  };
+  await configure(manual);
+  const run = db.snapshot().runs[0].id;
+  const worktree = await linkWorktree(run);
+  deliver(run, pr.url);
+  deliver(run, pr.url);
+  deliver(run, 'https://github.com/other/web/pull/83');
+  vi.clearAllMocks();
+
+  const { remotes } = await request('details');
+  expect(remotes[id].config).toEqual(manual);
+  expect(remotes[worktree]).toMatchObject({
+    detectedPr: true,
+    config: { url, pr: pr.number, branch: null, commit: null },
+  });
+  expect(remotes[worktree].checkedAt).toBeUndefined();
+  expect(remotes[worktree].deployment).toBeUndefined();
+  expect(git).not.toHaveBeenCalled();
+  expect(readRemoteToken).not.toHaveBeenCalled();
+
+  git.mockResolvedValueOnce({ pr });
+  const tracked = await request('configure', {
+    id: worktree,
+    config: { url, pr: pr.number, branch: null, commit: null, deployment: config.deployment },
+    reuseDeployment: true,
+  });
+  expect(tracked.remotes[worktree].detectedPr).toBe(true);
+  expect(tracked.remotes[id].config).toEqual(manual);
+  expect(tracked.summary).toMatchObject({ status: 'live', live: 1, total: 1 });
+
+  await request('remove', { id: worktree });
+  expect((await request('details')).remotes[worktree].config).toBeUndefined();
+  const refreshed = await request('refresh');
+  expect(refreshed.remotes[worktree].config).toBeUndefined();
+  expect(refreshed.remotes[id].config).toEqual(manual);
+});
+
+it('discovers and checks an Azure DevOps PR on refresh without first opening details', async () => {
+  const azure = { provider: 'azure' as const, url: 'https://dev.azure.com/acme/shop/_git/web' };
+  vi.mocked(localRemote).mockResolvedValue(azure);
+  const run = db.snapshot().runs[0].id;
+  const worktree = await linkWorktree(run);
+  const pull = { ...pr, number: 284, url: azure.url + '/pullrequest/284' };
+  deliver(run, pull.url);
+  deliver(run, 'https://dev.azure.com/acme/other/_git/web/pullrequest/99');
+  git.mockResolvedValueOnce({ pr: pull });
+  const { remotes } = await request('refresh');
+  expect(remotes[worktree]).toMatchObject({
+    detectedPr: true,
+    config: { url: azure.url, pr: pull.number },
+    git: { pr: pull },
+  });
+  expect(git).toHaveBeenCalledExactlyOnceWith(
+    azure,
+    { branch: null, commit: null, pr: pull.number },
+    'azure-secret',
+    expect.any(AbortSignal),
+  );
+});
+
+it('reuses the deployment target across assignments without transferring a PR or its evidence', async () => {
+  const saved = { ...config, pr: 9, branch: null, commit: null, deployment: release };
+  git.mockResolvedValueOnce({ pr: { ...pr, number: 9, url: url + '/pull/9' } });
+  const first = await request('configure', { id, config: saved, reuseDeployment: true });
+  expect(first.remotes[id].deployment?.targetSha).toBe(merge);
+  const second = db.callTool('register_task', { title: 'Follow-up' });
+  const worktree = await linkWorktree(second.run_id);
+  deliver(second.run_id, pr.url);
+  const action = { taskId: second.task_id };
+  const detected = (await request('details', action)).remotes[worktree];
+  expect(detected).toMatchObject({
+    detectedPr: true,
+    reuseDeployment: true,
+    config: { url, pr: pr.number, deployment: release },
+  });
+  expect(detected.git).toBeUndefined();
+  expect(detected.checkedAt).toBeUndefined();
+  expect(detected.deployment).toBeUndefined();
+  const newMerge = 'c'.repeat(40);
+  git.mockResolvedValueOnce({ pr: { ...pr, mergeCommit: newMerge } });
+  const verified = (await request('refresh', action)).remotes[worktree];
+  expect(verified.deployment?.targetSha).toBe(newMerge);
+  expect(verify.mock.calls.at(-1)![0]).toMatchObject({ config: release, targetSha: newMerge });
+  expect(verify.mock.calls.at(-1)![0].previous).toBeUndefined();
+
+  const updated = { ...release, productionEnvironmentId: 72 };
+  await request('configure', {
+    id,
+    config: { ...saved, deployment: updated },
+    reuseDeployment: true,
+  });
+  const changed = (await request('details', action)).remotes[worktree];
+  expect(changed.config).toMatchObject({ pr: pr.number, deployment: updated });
+  expect(changed.deployment).toBeUndefined();
+  expect(changed.checkedAt).toBeUndefined();
+});
+
+it.each([
+  ['different folder', '/other/web', url, true],
+  ['different repository', checkout.mainPath, 'https://github.com/other/web', true],
+  ['private configuration', checkout.mainPath, url, false],
+] as const)(
+  'does not inherit a deployment for a %s',
+  async (_, folder, repository, reuseDeployment) => {
+    await request('configure', { id, config, reuseDeployment });
+    const second = db.callTool('register_task', { title: 'Other assignment' });
+    const worktree = await linkWorktree(second.run_id, folder);
+    vi.mocked(localRemote).mockResolvedValue({ provider: 'github', url: repository });
+    deliver(second.run_id, repository + '/pull/83');
+    const { remotes } = await request('details', { taskId: second.task_id });
+    expect(remotes[worktree].config).toMatchObject({
+      url: repository,
+      pr: 83,
+      deployment: { provider: 'unconfigured' },
+    });
+  },
+);
+
+it('offers distinct PR choices without guessing or contacting a provider', async () => {
+  const run = db.snapshot().runs[0].id;
+  const worktree = await linkWorktree(run);
+  deliver(run, pr.url);
+  deliver(run, url + '/pull/17');
+  deliver(run, pr.url);
+  const { remotes } = await request('refresh');
+  expect(remotes[worktree].prChoices?.toSorted((a, b) => a - b)).toEqual([10, 17]);
+  expect(remotes[worktree].config).toBeUndefined();
+  expect(db.remoteMappings(taskId)).toHaveLength(0);
+  expect(readRemoteToken).not.toHaveBeenCalled();
+  expect(git).not.toHaveBeenCalled();
+});
+
+it('fills in already detected PRs when a folder is set up, leaving overrides alone', async () => {
+  const second = db.callTool('register_task', { title: 'Release settings' });
+  const sibling = db.linkRepository(second.task_id, checkout)!;
+  const run = db.snapshot().runs.find((r) => r.taskId === taskId)!;
+  deliver(run.id, pr.url);
+  const detected = (await request('details')).remotes[id];
+  expect(detected.config?.deployment.provider).toBe('unconfigured');
+  const setup = { taskId: second.task_id, id: sibling.id, config, reuseDeployment: true };
+  await request('configure', setup);
+  const shared = (await request('details')).remotes[id];
+  expect(shared.config).toEqual({ ...detected.config, deployment: config.deployment });
+  expect(shared.reuseDeployment).toBe(true);
+  expect(shared.checkedAt).toBeUndefined();
+  await request('configure', { id, config: shared.config, reuseDeployment: false });
+  await request('configure', { ...setup, config: { ...config, deployment: release } });
+  const own = (await request('details')).remotes[id];
+  expect(own.config).toEqual(shared.config);
+  expect(own.reuseDeployment).toBe(false);
+  db.unlinkRepository(second.task_id, sibling.id);
+  expect(db.folderDeployment(checkout.mainPath, url)).toEqual(release);
+});
+
+it('prefills a unique legacy target but never guesses between different pipelines', async () => {
+  const other = db.callTool('register_task', { title: 'Earlier deployment' });
+  const sibling = db.linkRepository(other.task_id, checkout)!;
+  db.configureRemote(sibling.id, config);
+  expect((await request('details')).remotes[id].folderDeployment).toEqual(config.deployment);
+  const third = db.callTool('register_task', { title: 'Different service' });
+  const api = db.linkRepository(third.task_id, checkout)!;
+  db.configureRemote(api.id, { ...config, deployment: release });
+  expect((await request('details')).remotes[id].folderDeployment).toBeUndefined();
+});
+
+it('discovers and checks a completed assignment from polling without opening its details', async () => {
+  const run = db.snapshot().runs[0].id;
+  const worktree = await linkWorktree(run);
+  deliver(run, pr.url);
+  db.completeAssignment(taskId, db.snapshot().assignments[0].updatedAt);
+  git.mockResolvedValueOnce({ pr });
+  await pollRemotes(db);
+  expect(db.remoteMappings(taskId).map(({ remote }) => remote)).toMatchObject([
+    { id: worktree, state: { detectedPr: true, config: { pr: pr.number }, git: { pr } } },
+  ]);
+  expect(db.snapshot().runs[0].stage).toBe('completed');
 });
 
 it('resolves current labels once per details request without credentials, network or evidence changes', async () => {
@@ -271,6 +469,7 @@ it('shares the project account across linked worktrees and assignments, keeping 
   expect(readRemoteToken).toHaveBeenCalledWith('github', 'acme', account);
   expect(selected.remotes[worktree.id]).toEqual({
     suggestion: { provider: 'github', url },
+    folderDeployment: config.deployment,
     githubAccount: account,
     githubAccess: { source: 'project', owner: 'studio' },
   });
@@ -586,8 +785,43 @@ it('keeps Azure Releases credentials separate from GitHub merge and comparison c
   vi.mocked(readRemoteToken).mockClear();
   git.mockResolvedValueOnce({ pr: { ...pr, state: 'open' } });
   await request('refresh');
-  expect(readRemoteToken).toHaveBeenCalledExactlyOnceWith('github', 'acme', githubAccount);
-  expect(verify.mock.calls.at(-1)![0].targetSha).toBeUndefined();
+  expect(readRemoteToken).toHaveBeenCalledWith('github', 'acme', githubAccount);
+  expect(readRemoteToken).toHaveBeenCalledWith('azure', 'studio', azureAccount);
+  expect(verify.mock.calls.at(-1)![0].targetSha).toBe(pr.head);
+});
+
+it('checks an open PR head until merge and never reuses outdated branch evidence', async () => {
+  const setup = { pr: pr.number, branch: null, commit: null };
+  const open = { ...pr, state: 'open' as const, mergeCommit: undefined };
+  git.mockResolvedValueOnce({ pr: open, branchCommit: merge });
+  verify.mockResolvedValueOnce({
+    status: 'staging',
+    targetSha: open.head,
+    checkedAt: Date.now(),
+    detail: 'Preview',
+  });
+  const staged = await configure(setup);
+  expect(verify.mock.calls.at(-1)![0].targetSha).toBe(open.head);
+  expect(staged.summary?.outstandingCheckedAt).toEqual(expect.any(Number));
+  const next = 'd'.repeat(40);
+  git.mockResolvedValueOnce({ pr: { ...open, head: next } });
+  await request('refresh');
+  expect(verify.mock.calls.at(-1)![0]).toMatchObject({ targetSha: next, previous: undefined });
+  git.mockResolvedValueOnce({ pr: { ...pr, head: next } });
+  const merged = await request('refresh');
+  expect(verify.mock.calls.at(-1)![0]).toMatchObject({ targetSha: merge, previous: undefined });
+  expect(merged.summary?.outstandingCheckedAt).toBeUndefined();
+  for (const result of [
+    { ...pr, mergeCommit: undefined },
+    { ...open, state: 'closed' as const },
+    { ...open, state: 'draft' as const },
+    { ...open, number: 12 },
+  ]) {
+    git.mockResolvedValueOnce({ pr: result });
+    const refreshed = await request('refresh');
+    expect(verify.mock.calls.at(-1)![0].targetSha).toBeUndefined();
+    expect(refreshed.summary?.outstandingCheckedAt).toBeUndefined();
+  }
 });
 
 it('uses organization matching independently for Azure Git and Azure Releases', async () => {
@@ -658,7 +892,7 @@ it('groups identical Azure Release destinations and masks expired or superseded 
   expect(JSON.stringify(db.snapshot())).not.toContain('Production succeeded.');
 });
 
-it('requires a verified merge for a selected PR, including after a squash or new pushes', async () => {
+it('requires a verified merge for a PR inferred from a specific commit, including after new pushes', async () => {
   git.mockResolvedValueOnce({ pr });
   expect((await configure()).remotes[id].deployment?.targetSha).toBe(merge);
   git.mockResolvedValueOnce({ pr: { ...pr, head: merge } });
@@ -674,7 +908,9 @@ it('requires a verified merge for a selected PR, including after a squash or new
     { pr: { ...pr, mergeCommit: undefined } },
   ]) {
     git.mockResolvedValueOnce(result);
-    expect((await request('refresh')).summary?.status).toBe('pending');
+    const { summary } = await request('refresh');
+    expect(summary?.status).toBe('pending');
+    expect(summary?.outstandingCheckedAt).toBeUndefined();
   }
   expect((await configure({ pr: 10 })).summary?.status).toBe('pending');
   git.mockResolvedValueOnce({ pr: { ...pr, head: 'd'.repeat(40) } });
@@ -682,6 +918,44 @@ it('requires a verified merge for a selected PR, including after a squash or new
   expect(
     vi.mocked(readRemoteToken).mock.calls.filter(([provider]) => provider === 'vercel'),
   ).toHaveLength(2);
+});
+
+it('distinguishes a live frontend and deployed backend from a backend still in staging', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const api = db.linkRepository(taskId, { ...checkout, path: '/api', mainPath: '/api' })!;
+  const backend = { url: 'https://github.com/acme/api', deployment: release };
+  const proof = { targetSha: commit, checkedAt: Date.now(), detail: 'Check' };
+  expect((await configure()).summary?.outstandingCheckedAt).toBeUndefined();
+  verify.mockResolvedValueOnce({ ...proof, status: 'deployed' });
+  const shipped = await configure(backend, api.id);
+  expect(shipped.summary).toMatchObject({ live: 1, total: 2 });
+  expect(shipped.summary?.outstandingCheckedAt).toBeUndefined();
+
+  vi.setSystemTime(Date.now() + 1000);
+  verify.mockResolvedValueOnce({ ...proof, status: 'staging' });
+  const staged = await configure(backend, api.id);
+  expect(staged.summary).toMatchObject({ status: 'partial', outstandingCheckedAt: Date.now() });
+  expect(db.snapshot().assignments[0].production).toEqual(staged.summary);
+  vi.setSystemTime(Date.now() + remoteStaleMs);
+  expect(db.snapshot().assignments[0].production?.outstandingCheckedAt).toBeUndefined();
+});
+
+it('keeps the newest outstanding check while ignoring failed verification attempts', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const api = db.linkRepository(taskId, { ...checkout, path: '/api', mainPath: '/api' })!;
+  const proof = { targetSha: commit, checkedAt: Date.now(), detail: 'Check' };
+  verify.mockResolvedValueOnce({ ...proof, status: 'pending' });
+  expect((await configure()).summary?.outstandingCheckedAt).toBe(Date.now());
+  const backend = { url: 'https://github.com/acme/api', deployment: release };
+  for (const status of ['deploying', 'failed', 'rolled_back'] as const) {
+    vi.setSystemTime(Date.now() + 1000);
+    verify.mockResolvedValueOnce({ ...proof, status });
+    const result = await configure(backend, api.id);
+    expect(result.summary?.outstandingCheckedAt).toBe(Date.now());
+  }
+  git.mockRejectedValueOnce(new RemoteGitError('auth'));
+  const unavailable = await configure(backend, api.id);
+  expect(unavailable.summary?.outstandingCheckedAt).toBe(proof.checkedAt);
 });
 
 it('counts distinct services, requires every mapped revision, and honors explicit exclusions', async () => {

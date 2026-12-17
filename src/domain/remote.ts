@@ -91,6 +91,8 @@ export type ProductionSummary = {
   live: number;
   total: number;
   checkedAt?: number;
+  /** Latest check confirming that a required revision still needs deployment. */
+  outstandingCheckedAt?: number;
 };
 
 export type RemoteConfig = {
@@ -121,6 +123,11 @@ export type ProviderAccess = SelectedAccount | { source: 'none' | 'unknown' };
 export type AccountChanges = Partial<Record<`${Provider}Account`, ProviderAccount | null>>;
 
 export type RemoteState = {
+  /** Matched to an assignment deliverable by repository origin. */
+  detectedPr?: boolean;
+  prChoices?: number[];
+  folderDeployment?: DeploymentConfig;
+  reuseDeployment?: boolean;
   githubAccount?: GitHubAccount;
   githubAccess?: GitHubAccess;
   azureAccount?: ProviderAccount;
@@ -156,7 +163,12 @@ export type RemoteConnections = Record<Provider, boolean> & {
 };
 export type RemoteAction =
   | { action: 'details' | 'refresh' }
-  | ({ action: 'configure'; id: string; config: RemoteConfig } & AccountChanges)
+  | ({
+      action: 'configure';
+      id: string;
+      config: RemoteConfig;
+      reuseDeployment?: boolean;
+    } & AccountChanges)
   | { action: 'remove'; id: string };
 
 export type RemoteClient = {

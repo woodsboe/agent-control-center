@@ -1,5 +1,19 @@
 # Remote Git and production
 
+## Automatic pull request tracking
+
+Register a GitHub pull request or Azure Repos pull request URL with `add_deliverable` and link the checkout to the same assignment. Either can happen first. The dashboard checks existing assignments, including completed ones, on its background poll and when you open **Git & deployments** or choose **Refresh**.
+
+The full repository origin must match. A checkout linked by the run that registered the PR takes priority. When several PRs match, open **Track remote** to choose a number. Use Tab and Enter to select a suggestion or enter the number yourself. If several checkouts are equally likely, set up the intended one manually. An existing tracking choice stays in place. **Remove tracking** also stops automatic linking for that checkout until you set it up again.
+
+### Share a production target
+
+Choose **Edit** on a detected PR and select Vercel, Azure DevOps Releases or an allowed version endpoint. Leave **Reuse for this project folder** checked and choose **Save and check**. Other assignments using the same repository URL and main checkout folder, including its worktrees, can now reuse that target. Changing the shared target clears previous checks for assignments following it. Each assignment checks its own revision. The folder's account choices still apply.
+
+Clear the checkbox to keep a different target on one checkout. This leaves the folder default intact. A separate clone has its own settings. For existing mappings without a saved default, the dashboard uses a matching target only if all eligible configurations agree. **Set up later** and **No deployment required** never become folder defaults.
+
+[View the Figma states](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=109-11498) or [try the Storybook examples](http://127.0.0.1:6006/?path=/story/patterns-deliverable-tracking--multiple-pull-requests).
+
 ## Track an assignment
 
 1. Open **Git & deployments** and link each local repository or worktree. Label checkouts by role, such as Frontend and Backend.
@@ -115,7 +129,7 @@ Each row reflects the latest successful deployment and any relevant new attempt.
 
 A matching release in the selected production environment counts as **Deployed**. Use a [version endpoint](#verify-an-https-version-endpoint) to check which revision is serving requests.
 
-PR checks wait for the merge commit. To check a build of an unmerged branch, choose **Branch snapshot**. If GitHub reports that the repository or PR cannot be found, confirm the selected GitHub account can access that private repository. A successful Azure connection only verifies access to release and build data.
+Open PRs use the current **Branch head** from the PR. A push triggers a check of the new commit on the next refresh. After merge, the dashboard switches to the verified merge commit, including squash merges. A draft, a PR closed without merging or a missing merge commit cannot establish release evidence. **Branch snapshot** pins a specific revision independently of PR status. If GitHub reports that the repository or PR cannot be found, confirm the selected GitHub account can access that private repository. A successful Azure connection only verifies access to release and build data.
 
 The check uses the latest successful deployment, one preceding success when available and previous evidence for this revision. It does not search the full release archive. A pending result alone cannot rule out a historical deployment.
 

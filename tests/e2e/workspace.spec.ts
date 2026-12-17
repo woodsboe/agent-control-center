@@ -423,6 +423,7 @@ test('verify a checkout in production and hide live evidence after a failed chec
     await expect(drawer.getByText('1 of 1 service live')).toBeVisible();
     expect(sent[0]).toEqual({
       action: 'configure',
+      reuseDeployment: true,
       id,
       taskId: task_id,
       githubAccount: { owner: 'jules' },
@@ -455,6 +456,7 @@ test('verify a checkout in production and hide live evidence after a failed chec
     await expect(production).toBeVisible();
     expect(sent[1]).toEqual({
       action: 'configure',
+      reuseDeployment: true,
       id,
       taskId: task_id,
       githubAccount: null,
@@ -744,7 +746,7 @@ test('choose independent Azure DevOps and Vercel accounts for one project folder
     await save.click();
     await expect(card.getByText('Project account · Work · Original token')).toBeVisible();
     await expect(card.getByText('Vercel · Project account · Personal · personal')).toBeVisible();
-    const request = { action: 'configure', taskId: task_id, id, config };
+    const request = { action: 'configure', taskId: task_id, id, config, reuseDeployment: true };
     expect(sent[0]).toEqual({
       ...request,
       azureAccount: { owner: null },
@@ -914,7 +916,7 @@ test('check a GitHub PR and a branch snapshot across Azure release environments'
     await card.locator('form').screenshot({ path: testInfo.outputPath('azure-release-setup.png') });
     await button('Save and check').click();
     await expect(card.getByRole('link', { name: 'PR #284 · Merged' })).toBeVisible();
-    const request = { action: 'configure', taskId: task_id, id };
+    const request = { action: 'configure', taskId: task_id, id, reuseDeployment: true };
     expect(changes[0]).toEqual({
       ...request,
       azureAccount,

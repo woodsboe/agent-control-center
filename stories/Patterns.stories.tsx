@@ -4,7 +4,7 @@ import { fn, expect, within, userEvent } from 'storybook/test';
 import { completeExample, example, referenceTime } from '@/design/example';
 import { figmaDesign } from '@/design/figma';
 import { exampleDeveloperTools } from '@/design/repositories';
-import { collect, initialFilter, executionStates } from '@/domain/view';
+import { collect, filterWork, initialFilter, executionStates } from '@/domain/view';
 import {
   AssignmentDetails as Details,
   AssignmentList,
@@ -50,7 +50,7 @@ export const AssignmentRow: Story = {
     await expect(canvas.queryByText('Running keyboard navigation tests')).not.toBeInTheDocument();
   },
 };
-function JiraRows({ width }: { width: number }) {
+function jiraAssignments() {
   const sample = example();
   const [, staging, active, standalone, deployed, unsynced] = sample.assignments;
   for (const [item, status] of [
@@ -59,14 +59,23 @@ function JiraRows({ width }: { width: number }) {
   ] as const) {
     item.jira!.status = 'Release Candidate';
     item.git = { repositories: 1, worktrees: 0 };
-    item.production = { status, live: 0, total: 1, checkedAt: referenceTime };
+    item.production = {
+      status,
+      live: 0,
+      total: 1,
+      ...(status === 'staging'
+        ? { outstandingCheckedAt: referenceTime }
+        : { checkedAt: referenceTime }),
+    };
   }
   active.jira!.status = 'I gang';
   unsynced.jira = undefined;
-  sample.assignments = [staging, active, standalone, deployed, unsynced];
+  return collect({ ...sample, assignments: [staging, active, standalone, deployed, unsynced] });
+}
+function JiraRows({ width }: { width: number }) {
   return (
     <ul style={{ containerType: 'inline-size', maxWidth: width, listStyle: 'none', padding: 0 }}>
-      {collect(sample).map((item) => (
+      {jiraAssignments().map((item) => (
         <Assignment key={item.id} task={item} open={open} now={referenceTime} />
       ))}
     </ul>
@@ -178,7 +187,79 @@ export const FilterBar: Story = {
   ),
   render: function Preview() {
     const [value, set] = useState(initialFilter);
-    return <Filters agents={data.sessions} value={value} onChange={set} />;
+    return (
+      <Filters
+        agents={data.sessions}
+        value={value}
+        onChange={set}
+        resultCount={filterWork(jiraAssignments(), value, referenceTime).length}
+      />
+    );
+  },
+};
+
+function ReleaseList({ compact = false, deployedOnly = false }) {
+  const items = jiraAssignments().filter((item) =>
+    deployedOnly ? item.production?.status === 'deployed' : !!item.jira,
+  );
+  return (
+    <div style={{ maxWidth: compact ? 358 : 1032 }}>
+      <AssignmentList items={items} agents={data.sessions} now={referenceTime} open={open} />
+    </div>
+  );
+}
+const filterName = 'Release candidates awaiting production';
+export const ReleaseFilter: Story = {
+  parameters: pattern(
+    'ReleaseFilter',
+    'Use the checkbox below the search and sorting controls to narrow the current list. It starts unchecked.',
+  ),
+  render: () => <ReleaseList />,
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole('checkbox', { name: filterName })).not.toBeChecked();
+    await expect(canvas.getAllByRole('listitem')).toHaveLength(3);
+  },
+};
+export const AwaitingProduction: Story = {
+  parameters: pattern(
+    'AwaitingProduction',
+    'Press Space to filter for Jira Release Candidates with a recent check confirming at least one outstanding deployment. Deployed and live services do not qualify.',
+  ),
+  render: () => <ReleaseList />,
+  play: async ({ canvas }) => {
+    const filter = canvas.getByRole('checkbox', { name: filterName });
+    filter.focus();
+    await userEvent.keyboard(' ');
+    await expect(filter).toBeChecked();
+    await expect(canvas.getByText('1 match')).toBeVisible();
+    await expect(canvas.getByText(/Production · Staging/)).toBeVisible();
+    await expect(canvas.queryByText(/Production · Deployed/)).not.toBeInTheDocument();
+  },
+};
+export const AwaitingProductionCompact: Story = {
+  parameters: pattern(
+    'AwaitingProductionCompact',
+    'The filter and result count stay readable in a narrow assignment list.',
+  ),
+  render: () => <ReleaseList compact />,
+  play: async ({ canvas }) => {
+    await userEvent.click(canvas.getByText(filterName));
+    await expect(canvas.getByText('1 match')).toBeVisible();
+    const list = canvas.getByRole('list');
+    await expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+  },
+};
+export const NoPendingReleases: Story = {
+  parameters: pattern(
+    'NoPendingReleases',
+    'No matches means there is no verified outstanding deployment in the current selection. Clear filters restores the list.',
+  ),
+  render: () => <ReleaseList deployedOnly />,
+  play: async ({ canvas }) => {
+    await userEvent.click(canvas.getByText(filterName));
+    await expect(canvas.getByText('0 matches')).toBeVisible();
+    await expect(canvas.getByText('Unverified deployments are hidden.')).toBeVisible();
+    await expect(canvas.getByRole('button', { name: 'Clear filters' })).toBeVisible();
   },
 };
 export const AssignmentDetails: Story = {

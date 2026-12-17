@@ -1,8 +1,36 @@
 import { describe, it, expect } from 'vitest';
 import { collect, initialFilter, filterWork } from '../src/domain/view';
-import { example } from '../src/design/example';
+import { remoteStaleMs } from '../src/domain/remote';
+import { example, referenceTime } from '../src/design/example';
 
 describe('assignment groups', () => {
+  it('requires both the exact Jira status and fresh evidence of an outstanding deployment', () => {
+    const data = example();
+    const [candidate, other, unknown, standalone, unchecked, shipped] = data.assignments;
+    for (const item of [candidate, unknown, unchecked, shipped])
+      item.jira!.status = 'Release Candidate';
+    other.jira!.status = 'Ready for production';
+    standalone.title = 'Release Candidate';
+    for (const item of [candidate, other, standalone]) {
+      item.production = {
+        status: 'staging',
+        total: 1,
+        live: 0,
+        outstandingCheckedAt: referenceTime,
+      };
+    }
+    unknown.production = { status: 'unknown', total: 1, live: 0 };
+    shipped.production = { status: 'partial', total: 2, live: 1, checkedAt: referenceTime };
+    const items = collect(data);
+    const filter = { ...initialFilter, awaitingProduction: true };
+    expect(filterWork(items, filter, referenceTime)).toEqual([items[0]]);
+    expect(filterWork(items, filter, referenceTime - 1)).toEqual([]);
+    expect(filterWork(items, filter, referenceTime + remoteStaleMs - 1)).toEqual([items[0]]);
+    expect(filterWork(items, filter, referenceTime + remoteStaleMs)).toEqual([]);
+    expect(filterWork(items, { ...filter, source: 'standalone' }, referenceTime)).toEqual([]);
+    expect(filterWork(items, initialFilter, referenceTime)).toHaveLength(items.length);
+  });
+
   it('shows imported issues until a filter requires an agent run', () => {
     const data = example();
     const issue = data.assignments[0];

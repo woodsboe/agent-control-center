@@ -5,6 +5,7 @@ import { GitHubAccountUnavailableError, githubRepositoryOwner } from '../domain/
 import { azureOrganization, ProviderAccountUnavailableError } from '../domain/provider-accounts';
 import type { GitRemote, ProviderAccount, RemoteConfig, RemoteGit } from '../domain/remote';
 import { DeploymentError, verifyDeployment } from './deployments';
+import { deliverablePRs, discoverTracking } from './deliverable-tracking';
 import { readRemoteToken } from './remote-connections';
 import {
   containsCommit,
@@ -62,13 +63,14 @@ export async function pinRemoteBranch(
   }
 }
 
-// A PR is authoritative, including after a squash merge. A moving branch tip or an
-// unmerged PR's head can never substitute for the revision actually integrated.
+// PR tracking follows the provider's exact head until merge. Never use a
+// synthetic test merge, a moving branch tip or an old head for a merged PR.
 function revision(config: RemoteConfig, git: RemoteGit) {
   if (config.trackBranch) return config.commit ?? undefined;
   if (git.ambiguous) return;
   const { pr } = git;
   if (!pr) return config.pr ? undefined : (config.commit ?? undefined);
+  if (config.pr && config.pr === pr.number && pr.state === 'open') return pr.head;
   if (pr.state !== 'merged') return;
   if (config.pr) return config.pr === pr.number ? pr.mergeCommit : undefined;
   if (config.commit === pr.head && config.branch === pr.branch) return pr.mergeCommit;
@@ -128,12 +130,24 @@ async function check(db: Tracker, { id, state }: SavedRemote): Promise<SavedRemo
       repositoryId: git.repositoryId,
       targetSha,
       token: deploymentToken,
-      previous: state.deployment?.targetSha === targetSha ? state.deployment : undefined,
+      previous:
+        state.deployment?.targetSha === targetSha && state.git?.pr?.state === git.pr?.state
+          ? state.deployment
+          : undefined,
       contains: (base, head) => containsCommit(remote, base, head, token, signal),
       signal,
     });
     const checkedAt = Date.now();
-    return { config, git, deployment, attemptedAt: checkedAt, checkedAt };
+    const { detectedPr, reuseDeployment } = state;
+    return {
+      config,
+      detectedPr,
+      reuseDeployment,
+      git,
+      deployment,
+      attemptedAt: checkedAt,
+      checkedAt,
+    };
   } catch (error) {
     if (scope) backoff(scope, error);
     // Keep prior proof for rollback detection. Reads mask it until verification succeeds.
@@ -169,9 +183,9 @@ export async function refreshRemotes(db: Tracker, records: SavedRemote[]) {
 
 // Include completed assignments. Use a separate connection for writes so closing
 // a dashboard tab during a provider request cannot invalidate its result.
-export async function pollRemotes(stream: Tracker) {
+function dueChecks(stream: Tracker) {
   const now = Date.now();
-  const due = stream
+  return stream
     .remoteMappings()
     .map(({ remote }) => remote)
     .filter(
@@ -180,10 +194,15 @@ export async function pollRemotes(stream: Tracker) {
     )
     .sort((a, b) => (a.state.attemptedAt ?? 0) - (b.state.attemptedAt ?? 0))
     .slice(0, 4);
-  if (!due.length) return;
+}
+
+export async function pollRemotes(stream: Tracker) {
+  const candidates = deliverablePRs(stream);
+  if (!candidates.size && !dueChecks(stream).length) return;
   const db = openTracker();
   try {
-    await refreshRemotes(db, due);
+    for (const [taskId, prs] of candidates) await discoverTracking(db, taskId, prs);
+    await refreshRemotes(db, dueChecks(db));
   } finally {
     db.close();
   }

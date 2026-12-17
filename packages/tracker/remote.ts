@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, exists, isNull, like, sql } from 'drizzle-orm';
 import {
   remoteStaleMs,
   type AccountProvider,
@@ -11,11 +11,15 @@ import {
 } from '../../src/domain/remote';
 import { summarizeProduction } from '../../src/domain/production';
 import type { Db } from './database';
+import { folderDeployment, reusable, saveFolderDeployment } from './project-deployments';
 import {
+  deliverables,
   githubProjectAccounts as accounts,
   providerProjectAccounts as providers,
   remotes,
   repositoryLinks,
+  runs,
+  settings,
 } from './schema';
 
 export type SavedRemote = typeof remotes.$inferSelect;
@@ -58,11 +62,19 @@ type Mapping = ReturnType<typeof mappings>[number];
 export function productionSummary(rows: Mapping[], repositoryCount: number, now: number) {
   if (!rows.length) return;
   const services = new Map<string, DeploymentStatus[]>();
+  const identity = (row: Mapping) =>
+    JSON.stringify([row.mainPath, row.remote.state.config.url.toLowerCase()]);
+  const targeted = new Set(
+    rows.filter(({ remote }) => reusable(remote.state.config.deployment)).map(identity),
+  );
   let oldestEvidence: number | undefined;
-  for (const {
-    remote: { state },
-  } of rows) {
+  let outstandingCheckedAt: number | undefined;
+  for (const row of rows) {
+    const { state } = row.remote;
     const { url, deployment: config } = state.config;
+    // A Git-only placeholder on a second checkout is not another production
+    // service. Keep every explicitly mapped target and its required revisions.
+    if (config.provider === 'unconfigured' && targeted.has(identity(row))) continue;
     const target =
       config.provider === 'vercel'
         ? config.domain
@@ -77,11 +89,22 @@ export function productionSummary(rows: Mapping[], repositoryCount: number, now:
                 config.productionEnvironmentId,
               ]
             : '';
-    const key = JSON.stringify([url, config.provider, target]);
-    const status =
-      config.provider === 'none'
-        ? 'excluded'
-        : (displayRemote(state, now).deployment?.status ?? 'unknown');
+    const key = JSON.stringify([url.toLowerCase(), config.provider, target]);
+    const deployment = displayRemote(state, now).deployment;
+    const status = config.provider === 'none' ? 'excluded' : (deployment?.status ?? 'unknown');
+    // A mixed Live + Deployed summary can be partial, and a PR with no
+    // verified merge commit can be pending. Check each revision directly.
+    if (
+      deployment?.targetSha &&
+      state.checkedAt &&
+      config.provider !== 'unconfigured' &&
+      (status === 'pending' ||
+        status === 'staging' ||
+        status === 'deploying' ||
+        status === 'failed' ||
+        status === 'rolled_back')
+    )
+      outstandingCheckedAt = Math.max(outstandingCheckedAt ?? 0, state.checkedAt);
     const group = services.get(key) ?? [];
     group.push(status);
     services.set(key, group);
@@ -99,9 +122,9 @@ export function productionSummary(rows: Mapping[], repositoryCount: number, now:
   const configured = new Set(rows.map((r) => r.mainPath));
   for (let i = configured.size; i < repositoryCount; i++) statuses.push('unknown');
   const summary = summarizeProduction(statuses);
-  return summary.live || summary.status === 'deployed'
-    ? { ...summary, checkedAt: oldestEvidence }
-    : summary;
+  if (summary.live || summary.status === 'deployed') summary.checkedAt = oldestEvidence;
+  if (outstandingCheckedAt) summary.outstandingCheckedAt = outstandingCheckedAt;
+  return summary;
 }
 
 export function productionByTask(db: Db, taskId?: string) {
@@ -111,6 +134,69 @@ export function productionByTask(db: Db, taskId?: string) {
 export function remoteStore(db: Db) {
   return {
     remoteMappings: (taskId?: string) => mappings(db, taskId),
+    pullRequestLinks(taskId?: string) {
+      // Avoid rescanning Git for assignments whose checkouts are all configured
+      // or explicitly removed from remote tracking.
+      const needsTracking = db
+        .select({ id: repositoryLinks.id })
+        .from(repositoryLinks)
+        .leftJoin(remotes, eq(repositoryLinks.id, remotes.id))
+        .leftJoin(settings, eq(settings.name, sql`'skipDetection:' || ${repositoryLinks.id}`))
+        .where(
+          and(eq(repositoryLinks.taskId, runs.taskId), isNull(remotes.id), isNull(settings.name)),
+        );
+      return db
+        .select({ taskId: runs.taskId, runId: runs.id, url: deliverables.url })
+        .from(deliverables)
+        .innerJoin(runs, eq(runs.id, deliverables.runId))
+        .where(
+          and(
+            like(deliverables.url, '%/pull%'),
+            taskId ? eq(runs.taskId, taskId) : undefined,
+            exists(needsTracking),
+          ),
+        )
+        .all();
+    },
+    folderDeployment: (mainPath: string, url: string) => folderDeployment(db, mainPath, url),
+    detectRemote(id: string, url: string, pr: number) {
+      // Git inspection is asynchronous. A user may have edited, removed or
+      // unlinked the checkout since discovery began. Never replace their choice.
+      db.transaction(
+        (tx) => {
+          const link = tx.select().from(repositoryLinks).where(eq(repositoryLinks.id, id)).get();
+          if (
+            !link ||
+            tx
+              .select()
+              .from(settings)
+              .where(eq(settings.name, 'skipDetection:' + id))
+              .get()
+          )
+            return;
+          const deployment = folderDeployment(tx, link.mainPath, url);
+          tx.insert(remotes)
+            .values({
+              id,
+              version: randomUUID(),
+              state: {
+                config: {
+                  url,
+                  pr,
+                  branch: null,
+                  commit: null,
+                  deployment: deployment ?? { provider: 'unconfigured' },
+                },
+                detectedPr: true,
+                reuseDeployment: deployment ? true : undefined,
+              },
+            })
+            .onConflictDoNothing()
+            .run();
+        },
+        { behavior: 'immediate' },
+      );
+    },
     githubAccount(id: string): GitHubAccount | undefined {
       return db
         .select({ owner: accounts.owner })
@@ -135,22 +221,26 @@ export function remoteStore(db: Db) {
       config: RemoteConfig,
       account?: GitHubAccount | null,
       selections: Partial<Record<AccountProvider, ProviderAccount | null>> = {},
+      reuseDeployment?: boolean,
     ) {
       return db.transaction(
         (tx) => {
+          // Resolve the folder from the verified checkout, never from a browser-supplied path.
+          const link = tx
+            .select({ mainPath: repositoryLinks.mainPath })
+            .from(repositoryLinks)
+            .where(eq(repositoryLinks.id, id))
+            .get();
+          if (!link) throw new Error('Repository link not found.');
+          const { mainPath } = link;
+          tx.delete(settings)
+            .where(eq(settings.name, 'skipDetection:' + id))
+            .run();
           if (
             account !== undefined ||
             selections.azure !== undefined ||
             selections.vercel !== undefined
           ) {
-            // Resolve the folder from the verified checkout, never from a browser-supplied path.
-            const link = tx
-              .select({ mainPath: repositoryLinks.mainPath })
-              .from(repositoryLinks)
-              .where(eq(repositoryLinks.id, id))
-              .get();
-            if (!link) throw new Error('Repository link not found.');
-            const { mainPath } = link;
             const githubChanged =
               account !== undefined &&
               account?.owner !==
@@ -223,9 +313,24 @@ export function remoteStore(db: Db) {
             }
           }
           const current = tx.select().from(remotes).where(eq(remotes.id, id)).get();
-          if (current && JSON.stringify(current.state.config) === JSON.stringify(config))
-            return current;
-          const row = { id, version: randomUUID(), state: { config } };
+          const share = reusable(config.deployment) ? reuseDeployment : undefined;
+          if (share) saveFolderDeployment(tx, mainPath, config.url, config.deployment, id);
+          const same = current && JSON.stringify(current.state.config) === JSON.stringify(config);
+          if (same && current.state.reuseDeployment === share) return current;
+          const detectedPr =
+            current?.state.detectedPr &&
+            current.state.config.url === config.url &&
+            current.state.config.pr === config.pr;
+          const row = {
+            id,
+            version: randomUUID(),
+            state: {
+              ...(same ? current.state : {}),
+              config,
+              detectedPr: detectedPr || undefined,
+              reuseDeployment: share,
+            },
+          };
           // A new mapping must never inherit evidence from an unrelated release.
           return tx
             .insert(remotes)
@@ -241,7 +346,16 @@ export function remoteStore(db: Db) {
       );
     },
     removeRemote(id: string) {
-      db.delete(remotes).where(eq(remotes.id, id)).run();
+      db.transaction(
+        (tx) => {
+          tx.delete(remotes).where(eq(remotes.id, id)).run();
+          tx.insert(settings)
+            .values({ name: 'skipDetection:' + id, value: 'true' })
+            .onConflictDoNothing()
+            .run();
+        },
+        { behavior: 'immediate' },
+      );
     },
     saveRemote(remote: SavedRemote, state: SavedRemote['state']) {
       // Ignore checks superseded by a faster refresh, reconfiguration, or unlink.

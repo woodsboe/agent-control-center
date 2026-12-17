@@ -216,10 +216,14 @@ export function RemoteEvidence({
   const pr = git?.ambiguous ? undefined : git?.pr;
   const provider = config.url.startsWith('https://github.com/') ? 'GitHub' : 'Azure DevOps';
   const excluded = config.deployment.provider === 'none';
+  const awaitingCheck = !checkedAt && !state.error;
+  const needsSetup = state.detectedPr && config.deployment.provider === 'unconfigured';
   const stale = state.stale || !!state.error || expired(checkedAt, now);
   const status = excluded ? 'excluded' : stale ? 'unknown' : (deployment?.status ?? 'unknown');
   const release = deployment?.releaseSha;
   const tracked = deployment?.targetSha ?? pr?.mergeCommit ?? pr?.head ?? config.commit;
+  const branchHead =
+    pr?.state === 'open' && config.pr === pr.number && deployment?.targetSha === pr.head;
   const azure = config.deployment.provider === 'azure-releases';
   return (
     <div className={s.panel}>
@@ -234,7 +238,7 @@ export function RemoteEvidence({
       ) : (
         <AccountLine provider="azure" access={state.azureAccess} />
       )}
-      {stale && (
+      {stale && !awaitingCheck && (
         <span className={s.error} role="alert">
           {state.error || 'Verification expired. Refresh to check again.'}
           {git && ' Showing cached Git details.'}
@@ -253,7 +257,7 @@ export function RemoteEvidence({
       ) : (
         <div className={s.small}>
           {config.pr
-            ? 'PR #' + config.pr + ' unavailable'
+            ? 'PR #' + config.pr + (awaitingCheck ? '' : ' unavailable')
             : git?.ambiguous
               ? 'Could not match this revision. Enter a pull request number.'
               : git?.branchCommit && git.branchCommit === config.commit
@@ -263,8 +267,11 @@ export function RemoteEvidence({
                   : 'Tracking a specific commit'}
         </div>
       )}
+      {state.detectedPr && <span className={s.small}>Detected from a deliverable</span>}
       {tracked && !config.trackBranch && (
-        <code title={tracked}>Tracked · {tracked.slice(0, 7)}</code>
+        <code title={tracked}>
+          {branchHead ? 'Branch head' : 'Tracked'} · {tracked.slice(0, 7)}
+        </code>
       )}
       {git?.ci && !git.ambiguous && (
         <Link url={git.ci.url}>
@@ -284,17 +291,22 @@ export function RemoteEvidence({
           {!azure && !stale && release && ' · ' + release.slice(0, 7)}
         </span>
       </div>
+      {state.reuseDeployment && <span className={s.small}>Using project folder settings</span>}
       {config.deployment.provider === 'vercel' && (
         <AccountLine provider="vercel" access={state.vercelAccess} />
       )}
       {azure && <AccountLine provider="azure" release access={state.azureReleaseAccess} />}
-      {!stale &&
+      {needsSetup && (
+        <span className={s.small}>Edit to set up production verification for this folder.</span>
+      )}
+      {!needsSetup &&
+        !stale &&
         deployment &&
         (azure && deployment.azureRelease ? (
           <ReleaseEnvironments evidence={deployment.azureRelease} now={now} />
         ) : (
           <span className={s.small}>
-            {azure && (pr?.state === 'draft' || pr?.state === 'open')
+            {azure && !branchHead && (pr?.state === 'draft' || pr?.state === 'open')
               ? 'Waiting for the PR to merge. To check a branch build now, choose Branch snapshot.'
               : azure && pr?.state === 'closed'
                 ? 'This PR was closed without merging. Choose a branch snapshot or specific commit to check a build.'

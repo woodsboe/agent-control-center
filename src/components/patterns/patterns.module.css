@@ -28,6 +28,16 @@
 .filters > div:nth-child(3) {
   width: 132px;
 }
+.releaseFilter {
+  display: flex;
+  flex: 0 0 100%;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--spacing-xxs) var(--spacing-xs);
+  font: var(--type-small);
+  color: var(--color-text-secondary);
+}
 .filterPanel,
 .stack,
 .details,
