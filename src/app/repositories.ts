@@ -38,6 +38,10 @@ export const repositoryClient: RepositoryClient = {
     connections: (signal) => connectionSettings({ action: 'connections' }, signal),
     renameGithub: (owner, name) => connectionSettings({ action: 'renameGithub', owner, name }),
     setGithubDefault: (owner) => connectionSettings({ action: 'setGithubDefault', owner }),
+    renameProvider: (provider, owner, name) =>
+      connectionSettings({ action: 'renameProvider', provider, owner, name }),
+    setProviderDefault: (provider, owner) =>
+      connectionSettings({ action: 'setProviderDefault', provider, owner }),
   },
   inspect: (taskId, change, signal) => request({ taskId, ...change }, signal),
   terminals: async (signal) =>

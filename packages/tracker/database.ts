@@ -65,6 +65,10 @@ const migrations = [
   `CREATE TABLE github_project_accounts (
      mainPath TEXT PRIMARY KEY NOT NULL, owner TEXT
    );`,
+  `CREATE TABLE provider_project_accounts (
+     mainPath TEXT NOT NULL, provider TEXT NOT NULL CHECK (provider IN ('azure','vercel')),
+     owner TEXT, PRIMARY KEY (mainPath, provider)
+   );`,
 ];
 
 export type Db = BetterSQLite3Database;

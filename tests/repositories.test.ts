@@ -47,7 +47,7 @@ it('upgrades an existing tracker and links several checkouts to an imported issu
   // Recreate the previous schema in this test's temporary database.
   const db = new Database(join(dir, 'tracker.sqlite3'));
   db.exec(
-    'DROP TABLE github_project_accounts; DROP TABLE assignment_remotes; DROP TABLE assignment_repositories; PRAGMA user_version=3;',
+    'DROP TABLE provider_project_accounts; DROP TABLE github_project_accounts; DROP TABLE assignment_remotes; DROP TABLE assignment_repositories; PRAGMA user_version=3;',
   );
   db.close();
   tracker = openTracker(dir);
@@ -111,7 +111,9 @@ it('shares a GitHub account by main folder across assignments, worktrees, restar
   // Simulate upgrading an existing database with active tracking.
   tracker.close();
   const before = new Database(join(dir, 'tracker.sqlite3'));
-  before.exec('DROP TABLE github_project_accounts; PRAGMA user_version=5;');
+  before.exec(
+    'DROP TABLE provider_project_accounts; DROP TABLE github_project_accounts; PRAGMA user_version=5;',
+  );
   before.close();
   tracker = openTracker(dir);
   expect(tracker.githubAccount(worktree.id)).toBeUndefined();
@@ -135,6 +137,62 @@ it('shares a GitHub account by main folder across assignments, worktrees, restar
   expect(tracker.githubAccount(relinked.id)).toEqual({ owner: null });
   tracker.configureRemote(relinked.id, config, null);
   expect(tracker.githubAccount(relinked.id)).toBeUndefined();
+});
+
+it('preserves GitHub preferences on upgrade and saves each provider independently per project folder', () => {
+  const taskId = tracker.callTool('register_task', { title: 'Release' }).task_id;
+  const other = tracker.callTool('register_task', { title: 'Hotfix' }).task_id;
+  const main = tracker.linkRepository(taskId, checkout)!;
+  const worktree = tracker.linkRepository(other, {
+    ...checkout,
+    path: '/private/wt',
+    linked: true,
+  })!;
+  const clone = tracker.linkRepository(taskId, {
+    ...checkout,
+    path: '/other',
+    mainPath: '/other',
+  })!;
+  const config = {
+    url: 'https://github.com/company/store',
+    branch: null,
+    commit: checkout.commit,
+    deployment: { provider: 'none' as const },
+  };
+  tracker.configureRemote(main.id, config, { owner: 'github' });
+  const previous = tracker.configureRemote(worktree.id, config);
+  const independent = tracker.configureRemote(clone.id, config, { owner: null });
+  tracker.close();
+  const before = new Database(join(dir, 'tracker.sqlite3'));
+  before.exec('DROP TABLE provider_project_accounts; PRAGMA user_version=6;');
+  before.close();
+  tracker = openTracker(dir);
+  expect(tracker.providerAccounts(main.id)).toEqual({});
+  const azureConfig = {
+    ...config,
+    url: 'https://dev.azure.com/org/shop/_git/web',
+    deployment: { provider: 'vercel' as const, domain: 'shop.example.com', projectId: 'prj_shop' },
+  };
+  const azure = { owner: 'studio' };
+  const vercel = { owner: null };
+  tracker.configureRemote(main.id, azureConfig, undefined, { azure, vercel });
+  expect(tracker.githubAccount(main.id)).toEqual({ owner: 'github' });
+  expect(tracker.githubAccount(clone.id)).toEqual({ owner: null });
+  expect(tracker.providerAccounts(worktree.id)).toEqual({ azure, vercel });
+  expect(tracker.providerAccounts(clone.id)).toEqual({});
+  expect(tracker.saveRemote(previous, previous.state)).toBe(false);
+  expect(tracker.saveRemote(independent, independent.state)).toBe(true);
+  tracker.removeRemote(main.id);
+  tracker.unlinkRepository(taskId, main.id);
+  tracker.unlinkRepository(other, worktree.id);
+  tracker.close();
+  tracker = openTracker(dir);
+  const relinked = tracker.linkRepository(taskId, checkout)!;
+  expect(tracker.providerAccounts(relinked.id)).toEqual({ azure, vercel });
+  tracker.configureRemote(relinked.id, azureConfig, undefined, { azure: null });
+  expect(tracker.providerAccounts(relinked.id)).toEqual({ vercel });
+  tracker.configureRemote(relinked.id, azureConfig, undefined, { vercel: { owner: 'team_A' } });
+  expect(tracker.providerAccounts(relinked.id)).toEqual({ vercel: { owner: 'team_A' } });
 });
 
 it('deduplicates within one assignment and preserves its starting revision through branch changes', () => {

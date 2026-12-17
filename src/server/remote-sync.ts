@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { openTracker, type Tracker } from '../../packages/tracker';
 import type { SavedRemote } from '../../packages/tracker/remote';
 import { GitHubAccountUnavailableError, githubRepositoryOwner } from '../domain/github';
-import type { GitHubAccount, RemoteConfig, RemoteGit } from '../domain/remote';
+import { azureOrganization, ProviderAccountUnavailableError } from '../domain/provider-accounts';
+import type { GitRemote, RemoteConfig, RemoteGit } from '../domain/remote';
 import { DeploymentError, verifyDeployment } from './deployments';
 import { readRemoteToken } from './remote-connections';
 import { containsCommit, parseRemote, readRemote, RemoteGitError } from './remote-git';
@@ -11,16 +12,10 @@ const interval = 5 * 60_000;
 const retryAfter = new Map<string, number>();
 const pending = new Map<string, Promise<void>>();
 
-function githubToken(url: string, account?: GitHubAccount) {
-  const owner = githubRepositoryOwner(url);
-  if (!owner) throw new RemoteGitError('missing');
-  return account ? readRemoteToken('github', owner, account) : readRemoteToken('github', owner);
-}
-
 // Owners can share a default token or rotate a token during a cooldown. Only
 // the in-memory backoff map needs to distinguish actual credentials.
-function githubRateLimitKey(token?: string) {
-  return token ? 'github:' + createHash('sha256').update(token).digest('hex') : 'github:anonymous';
+function rateLimitKey(provider: GitRemote['provider'], token?: string) {
+  return provider + ':' + (token ? createHash('sha256').update(token).digest('hex') : 'anonymous');
 }
 
 // A PR is authoritative, including after a squash merge. A moving branch tip or an
@@ -43,13 +38,18 @@ async function check(db: Tracker, { id, state }: SavedRemote): Promise<SavedRemo
     if (!remote) throw new RemoteGitError('missing');
     const signal = AbortSignal.timeout(30_000);
     const github = remote.provider === 'github';
-    const selected = github ? await githubToken(remote.url, db.githubAccount(id)) : undefined;
-    scope = github ? githubRateLimitKey(selected) : 'azure';
+    const owner = github ? githubRepositoryOwner(remote.url) : azureOrganization(remote.url);
+    if (!owner) throw new RemoteGitError('missing');
+    const { azure, vercel } = db.providerAccounts(id);
+    const account = github ? db.githubAccount(id) : azure;
+    const token = account
+      ? await readRemoteToken(remote.provider, owner, account)
+      : await readRemoteToken(remote.provider, owner);
+    scope = rateLimitKey(remote.provider, token);
     const now = Date.now();
     for (const [key, until] of retryAfter) if (until <= now) retryAfter.delete(key);
     const limit = retryAfter.get(scope);
     if (limit) throw new RemoteGitError('rate_limit', limit);
-    const token = github ? selected : await readRemoteToken('azure');
     const { branch, commit } = config;
     // A branch can be deleted or reused. Once auto-discovery finds an exact
     // match, follow its number without relaxing the original branch/SHA check.
@@ -65,7 +65,7 @@ async function check(db: Tracker, { id, state }: SavedRemote): Promise<SavedRemo
       targetSha,
       token:
         targetSha && config.deployment.provider === 'vercel'
-          ? await readRemoteToken('vercel')
+          ? await readRemoteToken('vercel', config.deployment.teamId, vercel)
           : undefined,
       previous: state.deployment?.targetSha === targetSha ? state.deployment : undefined,
       contains: (base, head) => containsCommit(remote, base, head, token, signal),
@@ -87,7 +87,8 @@ async function check(db: Tracker, { id, state }: SavedRemote): Promise<SavedRemo
       error:
         error instanceof RemoteGitError ||
         error instanceof DeploymentError ||
-        error instanceof GitHubAccountUnavailableError
+        error instanceof GitHubAccountUnavailableError ||
+        error instanceof ProviderAccountUnavailableError
           ? error.message
           : 'Could not verify this repository. Check provider connections in Settings.',
     };

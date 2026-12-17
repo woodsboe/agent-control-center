@@ -1,6 +1,6 @@
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import type { AttentionItem, Execution, JiraIssue, Run, Stage } from '../../src/domain/types';
-import type { RemoteConfig, RemoteState } from '../../src/domain/remote';
+import type { AccountProvider, RemoteConfig, RemoteState } from '../../src/domain/remote';
 
 export const projects = sqliteTable('projects', {
   name: text().primaryKey(),
@@ -72,6 +72,17 @@ export const githubProjectAccounts = sqliteTable('github_project_accounts', {
   mainPath: text().primaryKey(),
   owner: text(),
 });
+
+// A checkout can use an Azure DevOps account and a separate Vercel account.
+export const providerProjectAccounts = sqliteTable(
+  'provider_project_accounts',
+  {
+    mainPath: text().notNull(),
+    provider: text().$type<AccountProvider>().notNull(),
+    owner: text(),
+  },
+  (table) => [primaryKey({ columns: [table.mainPath, table.provider] })],
+);
 
 export const remotes = sqliteTable('assignment_remotes', {
   id: text()

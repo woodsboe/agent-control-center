@@ -486,6 +486,7 @@ test('verify a checkout in production and hide live evidence after a failed chec
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Manage @acme' })).toBeVisible();
+    await page.getByRole('button', { name: 'Manage Vercel Original token' }).click();
     await expect(page.getByText('pnpm remote setup vercel')).toBeVisible();
     expect(errors).toEqual([]);
   } finally {
@@ -616,6 +617,152 @@ test('show each repository’s GitHub connection without opening Edit', async ({
     await repository('service').screenshot({
       path: testInfo.outputPath('github-account-mobile.png'),
     });
+  } finally {
+    for (const { id } of tracker.repositories(task_id)) tracker.unlinkRepository(task_id, id);
+    tracker.close();
+    unlinkSync(settings);
+  }
+});
+
+test('choose independent Azure DevOps and Vercel accounts for one project folder', async ({
+  page,
+}, testInfo) => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, writeFileSync, unlinkSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { inspectCheckout } = await import('../../packages/local/git');
+  const root = process.env.ACC_TEST_DIR!;
+  const path = join(mkdtempSync(join(root, 'providers-')), 'storefront');
+  execFileSync('git', ['init', '-q', '-b', 'main', path]);
+  const settings = join(root, 'remote.json');
+  const connections = {
+    github: false,
+    azure: true,
+    azureOwners: ['org'],
+    azureNames: [
+      { owner: 'org', name: 'Studio' },
+      { owner: null, name: 'Work' },
+    ],
+    vercel: false,
+    vercelOwners: ['personal', 'team_Example'],
+    vercelNames: [
+      { owner: 'personal', name: 'Personal' },
+      { owner: 'team_Example', name: 'Hosting' },
+    ],
+    vercelDefaultOwner: 'personal',
+    endpoints: [],
+  };
+  writeFileSync(settings, JSON.stringify(connections), { flag: 'wx', mode: 0o600 });
+  const tracker = openTracker(root);
+  const { task_id } = tracker.callTool('register_task', {
+    title: 'Verify provider choices',
+    project: 'Commerce',
+  });
+  try {
+    const { id } = tracker.linkRepository(task_id, await inspectCheckout(path))!;
+    const config = {
+      url: 'https://dev.azure.com/Org/shop/_git/web',
+      branch: null,
+      commit: null,
+      pr: 42,
+      deployment: {
+        provider: 'vercel',
+        projectId: 'prj_Example',
+        domain: 'shop.example.com',
+        teamId: 'team_Example',
+      },
+    } as const;
+    // Keep the real folder preferences and details route, but replace provider
+    // checks with a fresh local result. This test never needs a Keychain entry.
+    function seed(accounts?: Parameters<typeof tracker.configureRemote>[3]) {
+      const mapping = tracker.configureRemote(id, config, undefined, accounts);
+      const checkedAt = Date.now();
+      const sha = '8b19c74'.padEnd(40, '1');
+      tracker.saveRemote(mapping, {
+        ...mapping.state,
+        attemptedAt: checkedAt,
+        checkedAt,
+        git: {
+          pr: {
+            number: 42,
+            url: config.url + '/pullrequest/42',
+            state: 'merged',
+            review: 'approved',
+            head: sha,
+            mergeCommit: sha,
+          },
+        },
+        deployment: {
+          status: 'live',
+          checkedAt,
+          releaseSha: sha,
+          detail: 'The production domain serves the tracked commit.',
+        },
+      });
+    }
+    seed();
+    const sent: unknown[] = [];
+    await page.route('**/api/remote', async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.action === 'connections' || body.action === 'details') return route.continue();
+      if (body.action !== 'configure') return route.abort();
+      sent.push(body);
+      seed({ azure: body.azureAccount, vercel: body.vercelAccount });
+      return route.continue({ postData: JSON.stringify({ action: 'details', taskId: task_id }) });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: /Standalone.*Verify provider choices/ }).click();
+    const drawer = page.getByRole('dialog', { name: 'Assignment details' });
+    await drawer.getByRole('tab', { name: 'Git & deployments' }).click();
+    const card = drawer.getByRole('region', { name: 'storefront', exact: true });
+    await expect(card.getByText('Organization account · Studio · org')).toBeVisible();
+    await expect(card.getByText('Vercel · Team account · Hosting · team_Example')).toBeVisible();
+    await card.screenshot({ path: testInfo.outputPath('provider-accounts.png') });
+
+    const edit = card.getByRole('button', { name: 'Edit', exact: true });
+    const azure = card.getByRole('button', { name: /Azure DevOps account/ });
+    const vercel = card.getByRole('button', { name: /Vercel account/ });
+    const save = card.getByRole('button', { name: 'Save and check' });
+    const option = (name: string) => page.getByRole('option', { name, exact: true }).click();
+    await edit.click();
+    await expect(azure).toHaveText('Automatic');
+    await expect(vercel).toHaveText('Automatic');
+    await expect(card.getByText('Next check · Studio · org')).toBeVisible();
+    const team = card.getByRole('textbox', { name: 'Team ID (optional)' });
+    await team.fill('team_example');
+    await expect(card.getByText('Next check · Personal · personal (default)')).toBeVisible();
+    await team.fill('team_Example');
+    await expect(card.getByText('Next check · Hosting · team_Example')).toBeVisible();
+    await azure.click();
+    await option('Work · Original token');
+    await vercel.click();
+    await option('Personal · personal');
+    await card
+      .locator('form')
+      .filter({ has: page.getByRole('button', { name: /Vercel account/ }) })
+      .screenshot({ path: testInfo.outputPath('provider-overrides.png') });
+    await save.click();
+    await expect(card.getByText('Project account · Work · Original token')).toBeVisible();
+    await expect(card.getByText('Vercel · Project account · Personal · personal')).toBeVisible();
+    const request = { action: 'configure', taskId: task_id, id, config };
+    expect(sent[0]).toEqual({
+      ...request,
+      azureAccount: { owner: null },
+      vercelAccount: { owner: 'personal' },
+    });
+
+    await page.setViewportSize({ width: 360, height: 800 });
+    await card.screenshot({ path: testInfo.outputPath('provider-accounts-mobile.png') });
+    await edit.click();
+    await expect(azure).toHaveText('Work · Original token');
+    await expect(vercel).toHaveText('Personal · personal');
+    expect(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await azure.click();
+    await option('Automatic');
+    await save.click();
+    await expect(card.getByText('Organization account · Studio · org')).toBeVisible();
+    await expect(card.getByText('Vercel · Project account · Personal · personal')).toBeVisible();
+    expect(sent[1]).toEqual({ ...request, azureAccount: null });
   } finally {
     for (const { id } of tracker.repositories(task_id)) tracker.unlinkRepository(task_id, id);
     tracker.close();

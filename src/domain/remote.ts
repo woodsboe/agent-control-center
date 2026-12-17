@@ -61,21 +61,30 @@ export type RemoteConfig = {
   deployment: DeploymentConfig;
 };
 
-// A null owner selects the original unscoped GitHub token.
-export type GitHubAccount = { owner: string | null };
+export type AccountProvider = Exclude<Provider, 'github'>;
+// A null owner selects the provider's original unscoped token.
+export type ProviderAccount = { owner: string | null };
+export type GitHubAccount = ProviderAccount;
 
-export type GitHubAccess =
-  | {
-      source: 'project' | 'owner' | 'default';
-      owner: string | null;
-      name?: string;
-      unavailable?: boolean;
-    }
-  | { source: 'public' | 'unknown' };
+type SelectedAccount = {
+  source: 'project' | 'owner' | 'default';
+  owner: string | null;
+  name?: string;
+  unavailable?: boolean;
+};
+export type GitHubAccess = SelectedAccount | { source: 'public' | 'unknown' };
+export type ProviderAccess = SelectedAccount | { source: 'none' | 'unknown' };
+
+// Omission preserves a saved folder preference. Null restores automatic selection.
+export type AccountChanges = Partial<Record<`${Provider}Account`, ProviderAccount | null>>;
 
 export type RemoteState = {
   githubAccount?: GitHubAccount;
   githubAccess?: GitHubAccess;
+  azureAccount?: ProviderAccount;
+  vercelAccount?: ProviderAccount;
+  azureAccess?: ProviderAccess;
+  vercelAccess?: ProviderAccess;
   suggestion?: GitRemote;
   config?: RemoteConfig;
   git?: RemoteGit;
@@ -94,12 +103,17 @@ export type RemoteConnections = Record<Provider, boolean> & {
   githubDefaultOwner?: string;
   // A null owner names the unscoped token, separate from an owner called "default".
   githubNames?: Array<{ owner: string | null; name: string }>;
+  azureOwners?: string[];
+  azureDefaultOwner?: string;
+  azureNames?: Array<{ owner: string | null; name: string }>;
+  vercelOwners?: string[];
+  vercelDefaultOwner?: string;
+  vercelNames?: Array<{ owner: string | null; name: string }>;
   endpoints: string[];
 };
 export type RemoteAction =
   | { action: 'details' | 'refresh' }
-  // Omit to keep the project preference. Null restores automatic selection.
-  | { action: 'configure'; id: string; config: RemoteConfig; githubAccount?: GitHubAccount | null }
+  | ({ action: 'configure'; id: string; config: RemoteConfig } & AccountChanges)
   | { action: 'remove'; id: string };
 
 export type RemoteClient = {
@@ -107,4 +121,10 @@ export type RemoteClient = {
   connections(signal: AbortSignal): Promise<RemoteConnections>;
   renameGithub(owner: string | null, name: string | null): Promise<RemoteConnections>;
   setGithubDefault(owner: string | null): Promise<RemoteConnections>;
+  renameProvider(
+    provider: AccountProvider,
+    owner: string | null,
+    name: string | null,
+  ): Promise<RemoteConnections>;
+  setProviderDefault(provider: AccountProvider, owner: string | null): Promise<RemoteConnections>;
 };

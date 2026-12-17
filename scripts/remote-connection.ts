@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { withGitHubName } from '../src/domain/github';
 import { validProductionEndpoint } from '../src/domain/production';
+import { withProviderName } from '../src/domain/provider-accounts';
 import { providers, type Provider } from '../src/domain/remote';
 import {
   editConnections,
@@ -12,7 +13,7 @@ import {
 
 export function parseRemoteCommand([command, value, ...extras]: string[]) {
   const usage =
-    'Usage: pnpm remote setup|remove github [owner], pnpm remote setup|remove azure|vercel or pnpm remote allow|disallow <https-url>';
+    'Usage: pnpm remote setup|remove github [owner], azure [organization] or vercel [team-id-or-key], or pnpm remote allow|disallow <https-url>';
   if (!value) throw new Error(usage);
   if (command === 'allow' || command === 'disallow') {
     if (extras.length) throw new Error(usage);
@@ -56,17 +57,19 @@ export async function storeProvider(provider: Provider, token: string, owner?: s
   });
   if (result.status !== 0 || (await keychainToken(provider, key)) !== token)
     throw new Error('Could not save the full token in Keychain.');
-  editConnections((settings) =>
-    key
-      ? { ...settings, githubOwners: [...(settings.githubOwners ?? []), key] }
-      : { ...settings, [provider]: true },
-  );
+  editConnections((settings) => {
+    if (!key) return { ...settings, [provider]: true };
+    const owners = `${provider}Owners` as const;
+    return { ...settings, [owners]: [...(settings[owners] ?? []), key] };
+  });
 }
 
 export function removeProvider(provider: Provider, owner?: string) {
   const key = providerOwner(provider, owner);
   editConnections((current) => {
-    if (key ? !current.githubOwners?.includes(key) : !current[provider]) return;
+    const owners = `${provider}Owners` as const;
+    const fallback = `${provider}DefaultOwner` as const;
+    if (key ? !current[owners]?.includes(key) : !current[provider]) return;
     const result = spawnSync(
       '/usr/bin/security',
       ['delete-generic-password', '-s', remoteService(provider, key), '-a', provider],
@@ -76,10 +79,12 @@ export function removeProvider(provider: Provider, owner?: string) {
       throw new Error('Could not remove the provider token.');
     if (!key) current[provider] = false;
     else {
-      current.githubOwners = current.githubOwners?.filter((name) => name !== key);
-      if (!current.githubOwners?.length) delete current.githubOwners;
-      if (current.githubDefaultOwner === key) delete current.githubDefaultOwner;
+      current[owners] = current[owners]?.filter((name) => name !== key);
+      if (!current[owners]?.length) delete current[owners];
+      if (current[fallback] === key) delete current[fallback];
     }
-    return provider === 'github' ? withGitHubName(current, key ?? null, null) : current;
+    return provider === 'github'
+      ? withGitHubName(current, key ?? null, null)
+      : withProviderName(current, provider, key ?? null, null);
   });
 }

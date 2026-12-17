@@ -3,6 +3,8 @@ import { Badge, Button, type BadgeTone } from '@/components/ui';
 import {
   remoteStaleMs,
   type GitHubAccess,
+  type Provider,
+  type ProviderAccess,
   type ProductionSummary,
   type RemoteState,
 } from '@/domain/remote';
@@ -88,34 +90,48 @@ function Link({ url, children }: { url: string; children: string }) {
   );
 }
 
-const accountSources = {
-  project: 'Project account',
-  owner: 'Owner account',
-  default: 'Default account',
-};
+const matches = { github: 'Owner account', azure: 'Organization account', vercel: 'Team account' };
+const providerNames = { github: 'GitHub', azure: 'Azure DevOps', vercel: 'Vercel' };
 
-export function GitHubAccountLine({
+export function AccountLine({
+  provider,
   access,
   preview = false,
 }: {
-  access?: GitHubAccess;
+  provider: Provider;
+  access?: GitHubAccess | ProviderAccess;
   preview?: boolean;
 }) {
   if (!access) return null;
   if (!('owner' in access)) {
     if (access.source === 'unknown')
-      return <span className={s.error}>GitHub account unavailable</span>;
+      return <span className={s.error}>{providerNames[provider]} account unavailable</span>;
+    if (access.source === 'none')
+      return (
+        <span className={s.small}>
+          {preview && 'Next check · '}
+          {providerNames[provider]} · No matching account or default
+        </span>
+      );
     return (
       <span className={s.small}>
         {preview ? 'Next check · Public access' : 'Public access · No account'}
       </span>
     );
   }
-  const identity = access.owner === null ? 'Original token' : '@' + access.owner;
+  const identity =
+    access.owner === null ? 'Original token' : (provider === 'github' ? '@' : '') + access.owner;
+  const source =
+    access.source === 'owner'
+      ? matches[provider]
+      : access.source === 'project'
+        ? 'Project account'
+        : 'Default account';
   return (
     <span className={access.unavailable ? s.error : s.small}>
       {preview && 'Next check · '}
-      {accountSources[access.source]} · {access.name && access.name + ' · '}
+      {provider === 'vercel' && 'Vercel · '}
+      {source} · {access.name && access.name + ' · '}
       {identity}
       {access.unavailable && ' (unavailable)'}
     </span>
@@ -150,7 +166,11 @@ export function RemoteEvidence({
           Edit
         </Button>
       </div>
-      {provider === 'GitHub' && <GitHubAccountLine access={state.githubAccess} />}
+      {provider === 'GitHub' ? (
+        <AccountLine provider="github" access={state.githubAccess} />
+      ) : (
+        <AccountLine provider="azure" access={state.azureAccess} />
+      )}
       {stale && (
         <span className={s.error} role="alert">
           {state.error || 'Verification expired. Refresh to check again.'}
@@ -188,6 +208,9 @@ export function RemoteEvidence({
           {!stale && release && ' · ' + release.slice(0, 7)}
         </span>
       </div>
+      {config.deployment.provider === 'vercel' && (
+        <AccountLine provider="vercel" access={state.vercelAccess} />
+      )}
       {!stale && deployment && <span className={s.small}>{deployment.detail}</span>}
       {!stale && (deployment?.productionUrl || deployment?.deploymentUrl) && (
         <div className={s.links}>

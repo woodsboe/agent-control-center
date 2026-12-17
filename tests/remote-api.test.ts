@@ -204,6 +204,9 @@ it('resolves current labels once per details request without credentials, networ
     name: 'Personal',
   });
   expect(details.remotes[azure.id]).not.toHaveProperty('githubAccess');
+  expect(details.remotes[azure.id].azureAccess).toEqual({ source: 'none' });
+  expect(details.remotes[id].vercelAccess).toEqual({ source: 'default', owner: null });
+  expect(details.remotes[suggested.id]).not.toHaveProperty('vercelAccess');
   vi.mocked(getConnections).mockImplementationOnce(() => {
     throw new Error('private settings detail');
   });
@@ -214,7 +217,11 @@ it('resolves current labels once per details request without credentials, networ
     deployment: details.remotes[id].deployment,
   });
   expect(unavailable.remotes[suggested.id].githubAccess).toEqual({ source: 'unknown' });
-  expect(unavailable.remotes[azure.id]).toEqual(details.remotes[azure.id]);
+  expect(unavailable.remotes[azure.id]).toEqual({
+    ...details.remotes[azure.id],
+    azureAccess: { source: 'unknown' },
+  });
+  expect(unavailable.remotes[id].vercelAccess).toEqual({ source: 'unknown' });
   expect(JSON.stringify(unavailable)).not.toContain('private settings detail');
   expect(db.remoteMappings(taskId)).toEqual(before);
   expect(before[0].remote.state).not.toHaveProperty('githubAccess');
@@ -327,6 +334,56 @@ it('shows removed project selections until the user clears or replaces them', as
   const restored = await request('configure', { id, config, githubAccount: null });
   expect(restored.remotes[id]).not.toHaveProperty('githubAccount');
   expect(readRemoteToken).toHaveBeenCalledWith('github', 'acme');
+});
+
+it('validates all applicable provider choices before saving either project preference', async () => {
+  const azureConfig = { ...config, url: 'https://dev.azure.com/Acme/shop/_git/web' };
+  const body = { action: 'configure', taskId, id, config: azureConfig };
+  const azureAccount = { owner: 'work' };
+  const vercelAccount = { owner: 'team_A' };
+  const settings = { ...connections, azureOwners: ['work'], vercelOwners: ['team_A'] };
+  vi.mocked(getConnections).mockReturnValue(settings);
+  for (const change of [
+    { config, azureAccount },
+    { config, azureAccount: null },
+    { config: { ...azureConfig, deployment: { provider: 'none' } }, vercelAccount },
+    { config: { ...azureConfig, deployment: { provider: 'none' } }, vercelAccount: null },
+    { azureAccount: { owner: null }, vercelAccount },
+    { azureAccount: { owner: '../work' } },
+    { azureAccount: { owner: 'work', token: 'private' } },
+    { azureAccount, vercelAccount: { owner: 'team_a' } },
+    { azureAccount, vercelAccount: { owner: 'missing' } },
+    { azureAccount, vercelAccount: 'team_A' },
+    { config: { ...azureConfig, vercelAccount } },
+  ])
+    expect((await post({ ...body, ...change })).status).toBe(400);
+  expect(db.providerAccounts(id)).toEqual({});
+  expect(db.remoteMappings(taskId)).toHaveLength(0);
+  expect(readRemoteToken).not.toHaveBeenCalled();
+
+  await request('configure', {
+    id,
+    config: azureConfig,
+    azureAccount: { owner: 'Work' },
+    vercelAccount,
+  });
+  vi.mocked(getConnections).mockReturnValue(connections);
+  vi.mocked(readRemoteToken).mockClear();
+  const removed = (await request('details')).remotes[id];
+  expect(removed.azureAccess).toEqual({ source: 'project', owner: 'work', unavailable: true });
+  expect(removed.vercelAccess).toEqual({ source: 'project', owner: 'team_A', unavailable: true });
+  expect((await post(body)).status).toBe(400);
+  expect((await post({ ...body, azureAccount: null })).status).toBe(400);
+  expect(db.providerAccounts(id)).toEqual({ azure: azureAccount, vercel: vercelAccount });
+  expect(readRemoteToken).not.toHaveBeenCalled();
+  // Hidden preferences must not block or affect a different provider.
+  const switched = (await configure({ deployment: { provider: 'none' } })).remotes[id];
+  expect(switched).toMatchObject({ azureAccount, vercelAccount });
+  expect(switched).not.toHaveProperty('azureAccess');
+  expect(switched).not.toHaveProperty('vercelAccess');
+  expect(readRemoteToken).toHaveBeenCalledExactlyOnceWith('github', 'acme');
+  await request('configure', { id, config: azureConfig, azureAccount: null, vercelAccount: null });
+  expect(db.providerAccounts(id)).toEqual({});
 });
 
 it('pins the assignment SHA independently of the current checkout and remote tips, and exposes only counts in snapshots', async () => {
@@ -510,15 +567,31 @@ it.each(['github', 'azure'] as const)(
     expect(git).toHaveBeenCalledTimes(1);
     const other = await configure({ url: provider === 'github' ? azure : url });
     expect(other.summary?.status).toBe('live');
-    expect(vi.mocked(readRemoteToken).mock.calls.filter(([id]) => id === 'azure')).toHaveLength(1);
-    expect(readRemoteToken).toHaveBeenCalledWith('azure');
-    expect(readRemoteToken).toHaveBeenCalledWith('vercel');
+    expect(readRemoteToken).toHaveBeenCalledWith('azure', 'acme');
+    expect(readRemoteToken).toHaveBeenCalledWith('vercel', undefined, undefined);
     expect(git).toHaveBeenCalledTimes(2);
     vi.setSystemTime(retryAt + 1);
     expect((await configure({ url: blocked })).summary?.status).toBe('live');
     expect(git).toHaveBeenCalledTimes(3);
   },
 );
+
+it('keeps Azure DevOps rate limits isolated across tokens and shared across organizations using the same token', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const reset = Date.now() + 60_000;
+  const azure = (org: string) => 'https://dev.azure.com/' + org + '/shop/_git/web';
+  vi.mocked(readRemoteToken).mockImplementation(async (provider, owner) =>
+    provider === 'azure' && owner !== 'independent' ? 'shared' : provider + '-separate',
+  );
+  git.mockRejectedValueOnce(new RemoteGitError('rate_limit', reset));
+  expect((await configure({ url: azure('acme') })).remotes[id].error).toMatch(/rate limiting/);
+  expect((await configure({ url: azure('other') })).summary?.status).toBe('unknown');
+  expect(git).toHaveBeenCalledTimes(1);
+  expect((await configure({ url: azure('Independent') })).summary?.status).toBe('live');
+  vi.setSystemTime(reset + 1);
+  expect((await configure({ url: azure('acme') })).summary?.status).toBe('live');
+  expect(git.mock.calls.map((call) => call[2])).toEqual(['shared', 'azure-separate', 'shared']);
+});
 
 it('isolates GitHub compare rate limits by credential across owners, rotation and anonymous access', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });

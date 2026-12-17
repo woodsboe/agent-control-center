@@ -4,7 +4,7 @@ import { Button } from '@/components/ui';
 import type { RemoteAction, RemoteClient, RemoteDetails, RemoteState } from '@/domain/remote';
 import type { Checkout, RepositoryState } from '@/domain/repositories';
 import { RemoteForm } from './remote-settings';
-import { GitHubAccountLine, RemoteEvidence } from './production-status';
+import { AccountLine, RemoteEvidence } from './production-status';
 import s from './remote.module.css';
 
 type Change = Exclude<RemoteAction, { action: 'details' | 'refresh' }>;
@@ -108,10 +108,10 @@ export function RemoteTracking({
           {...{ item, client, state }}
           pending={busy}
           cancel={close}
-          save={async (config, githubAccount) => {
+          save={async (config, accounts) => {
             await change(
               config
-                ? { action: 'configure', id: item.id, config, githubAccount }
+                ? { action: 'configure', id: item.id, config, ...accounts }
                 : { action: 'remove', id: item.id },
             );
             close();
@@ -125,8 +125,12 @@ export function RemoteTracking({
             <span className={s.small}>
               {suggestion ? suggestion.url.replace('https://', '') : 'No remote linked'}
             </span>
-            {suggestion?.provider === 'github' && (
-              <GitHubAccountLine access={state.githubAccess} preview />
+            {suggestion && (
+              <AccountLine
+                provider={suggestion.provider}
+                access={suggestion.provider === 'github' ? state.githubAccess : state.azureAccess}
+                preview
+              />
             )}
           </div>
           <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => setEditing(true)}>

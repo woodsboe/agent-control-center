@@ -3,19 +3,26 @@ import { useEffect, useState } from 'react';
 import { Badge, Button, Select, TextField } from '@/components/ui';
 import { githubRepositoryOwner, hasGitHubConnection } from '@/domain/github';
 import {
+  azureOrganization,
+  hasProviderConnection,
+  providerAccess,
+} from '@/domain/provider-accounts';
+import {
   providers,
+  type AccountChanges,
+  type AccountProvider,
   type DeploymentConfig,
-  type GitHubAccount,
+  type Provider,
+  type ProviderAccount,
   type RemoteClient,
   type RemoteConfig,
   type RemoteConnections,
   type RemoteState,
 } from '@/domain/remote';
 import type { Checkout } from '@/domain/repositories';
-import { GitHubAccountPicker, GitHubOwners, githubPreview } from './github-owners';
+import { AccountPicker, ProviderAccounts, githubPreview } from './provider-accounts';
 import s from './remote.module.css';
 
-const names = { azure: 'Azure DevOps', vercel: 'Vercel' };
 function useConnections(client: RemoteClient) {
   const [values, setValues] = useState<RemoteConnections>();
   const [error, setError] = useState('');
@@ -42,9 +49,13 @@ function useConnections(client: RemoteClient) {
 
 export function Connections({ client }: { client: RemoteClient }) {
   const { values, error, refresh, setValues } = useConnections(client);
-  const [saving, setSaving] = useState<'name' | 'default'>();
-  async function save(field: 'name' | 'default', result: Promise<RemoteConnections>) {
-    setSaving(field);
+  const [saving, setSaving] = useState<{ provider: Provider; field: 'name' | 'default' }>();
+  async function save(
+    provider: Provider,
+    field: 'name' | 'default',
+    result: Promise<RemoteConnections>,
+  ) {
+    setSaving({ provider, field });
     try {
       setValues(await result);
     } finally {
@@ -64,25 +75,32 @@ export function Connections({ client }: { client: RemoteClient }) {
       {!error && !values && <span role="status">Checking connections…</span>}
       {values && (
         <>
-          <GitHubOwners
-            settings={values}
-            saving={saving}
-            rename={(owner, name) => save('name', client.renameGithub(owner, name))}
-            setDefault={(owner) => save('default', client.setGithubDefault(owner))}
-          />
-          {providers
-            .filter((id) => id !== 'github')
-            .map((id) => (
-              <div key={id} className={s.heading}>
-                <div className={s.group}>
-                  <strong>{names[id]}</strong>
-                  <code>pnpm remote setup {id}</code>
-                </div>
-                <Badge dot tone={values[id] ? 'success' : 'neutral'}>
-                  {values[id] ? 'Configured' : 'Not configured'}
-                </Badge>
-              </div>
-            ))}
+          {providers.map((provider) => (
+            <ProviderAccounts
+              key={provider}
+              provider={provider}
+              settings={values}
+              saving={saving && (saving.provider === provider ? saving.field : 'other')}
+              rename={(owner, name) =>
+                save(
+                  provider,
+                  'name',
+                  provider === 'github'
+                    ? client.renameGithub(owner, name)
+                    : client.renameProvider(provider, owner, name),
+                )
+              }
+              setDefault={(owner) =>
+                save(
+                  provider,
+                  'default',
+                  provider === 'github'
+                    ? client.setGithubDefault(owner)
+                    : client.setProviderDefault(provider, owner),
+                )
+              }
+            />
+          ))}
           <div className={s.heading}>
             <div className={s.group}>
               <strong>Version endpoints</strong>
@@ -103,7 +121,7 @@ type FormProps = {
   client: RemoteClient;
   state?: RemoteState;
   pending: boolean;
-  save: (config?: RemoteConfig, githubAccount?: GitHubAccount | null) => Promise<void>;
+  save: (config?: RemoteConfig, accounts?: AccountChanges) => Promise<void>;
   cancel: () => void;
 };
 const options = [
@@ -112,6 +130,18 @@ const options = [
   { id: 'custom', label: 'Version endpoint' },
   { id: 'none', label: 'No deployment required' },
 ];
+
+function providerPreview(settings: RemoteConnections, provider: AccountProvider, match?: string) {
+  const access = providerAccess(settings, provider, match);
+  if (!('owner' in access)) return 'Next check · No matching account or default';
+  const name = access.name ? access.name + ' · ' : '';
+  return (
+    'Next check · ' +
+    name +
+    (access.owner ?? 'Original token') +
+    (access.source === 'default' ? ' (default)' : '')
+  );
+}
 
 export function RemoteForm({ item, client, state, save, cancel, pending }: FormProps) {
   const config = state?.config;
@@ -140,14 +170,61 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
   const [remove, setRemove] = useState(false);
   const [error, setError] = useState('');
   const connections = useConnections(client);
-  const [accountChange, setAccountChange] = useState<GitHubAccount | null>();
-  const account = accountChange === undefined ? state?.githubAccount : (accountChange ?? undefined);
-  const github = !!githubRepositoryOwner(url.trim());
+  const [changes, setChanges] = useState<AccountChanges>({});
+  const organization = azureOrganization(url.trim());
+  const gitProvider = githubRepositoryOwner(url.trim())
+    ? 'github'
+    : organization
+      ? 'azure'
+      : undefined;
   const settings = connections.values;
-  const showPicker = github && !!(account || settings?.github || settings?.githubOwners?.length);
-  const needsAccount =
-    github && (!settings || (!!account && !hasGitHubConnection(settings, account.owner)));
-  const preview = githubPreview(url, settings);
+  const active: Provider[] = gitProvider ? [gitProvider] : [];
+  if (source === 'vercel') active.push('vercel');
+  function selection(provider: Provider): ProviderAccount | undefined {
+    const key = `${provider}Account` as const;
+    return changes[key] === undefined ? state?.[key] : (changes[key] ?? undefined);
+  }
+  const needsAccount = active.some((provider) => {
+    if (!settings) return true;
+    const current = selection(provider);
+    if (!current) return false;
+    return provider === 'github'
+      ? !hasGitHubConnection(settings, current.owner)
+      : !hasProviderConnection(settings, provider, current.owner);
+  });
+  function accountPicker(provider: Provider) {
+    if (!settings) return null;
+    const account = selection(provider);
+    const preview =
+      provider === 'github'
+        ? githubPreview(url, settings)
+        : providerPreview(settings, provider, provider === 'azure' ? organization : team.trim());
+    if (!account && !settings[provider] && !settings[`${provider}Owners`]?.length)
+      return (
+        <span className={s.small}>
+          {provider === 'github'
+            ? preview
+            : 'Connect ' +
+              (provider === 'azure' ? 'Azure DevOps' : 'Vercel') +
+              ' in Settings → Connections.'}
+        </span>
+      );
+    return (
+      <AccountPicker
+        key={provider}
+        provider={provider}
+        mainPath={item.mainPath}
+        settings={settings}
+        account={account}
+        preview={preview}
+        busy={busy}
+        onChange={(next) => {
+          setError('');
+          setChanges((current) => ({ ...current, [`${provider}Account`]: next }));
+        }}
+      />
+    );
+  }
   const endpoints = connections.values?.endpoints ?? [];
   const selected = endpoints.includes(endpoint)
     ? endpoint
@@ -195,7 +272,14 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
                 ? { pr: Number(pr), branch: null, commit: null }
                 : { branch: branch.trim() || null, commit: sha.trim().toLowerCase() }),
             },
-        !remove && github ? accountChange : undefined,
+        // Never send a hidden choice after switching Git hosts or deployment methods.
+        remove
+          ? undefined
+          : {
+              githubAccount: gitProvider === 'github' ? changes.githubAccount : undefined,
+              azureAccount: gitProvider === 'azure' ? changes.azureAccount : undefined,
+              vercelAccount: source === 'vercel' ? changes.vercelAccount : undefined,
+            },
       );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to update tracking.');
@@ -223,12 +307,11 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
             {...input}
             autoFocus
             label="Repository URL"
-            description={showPicker ? undefined : preview}
             value={url}
             onChange={setUrl}
             placeholder="https://github.com/owner/repository"
           />
-          {github &&
+          {active.length > 0 &&
             !settings &&
             (connections.error ? (
               <div className={s.inline}>
@@ -242,19 +325,7 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
                 Checking connections…
               </span>
             ))}
-          {showPicker && settings && (
-            <GitHubAccountPicker
-              mainPath={item.mainPath}
-              settings={settings}
-              account={account}
-              preview={preview}
-              busy={busy}
-              onChange={(next) => {
-                setError('');
-                setAccountChange(next);
-              }}
-            />
-          )}
+          {gitProvider && accountPicker(gitProvider)}
           <Select
             label="Track"
             hideLabel={false}
@@ -323,6 +394,7 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
                 onChange={setTeam}
                 placeholder="team_…"
               />
+              {accountPicker('vercel')}
               <TextField
                 {...input}
                 label="Production domain"
@@ -330,11 +402,6 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
                 onChange={setDomain}
                 placeholder="www.example.com"
               />
-              {connections.values && !connections.values.vercel && (
-                <span className={s.small}>
-                  Connect Vercel with <code>pnpm remote setup vercel</code> on this Mac.
-                </span>
-              )}
             </>
           )}
           {source === 'custom' && (
@@ -357,7 +424,7 @@ export function RemoteForm({ item, client, state, save, cancel, pending }: FormP
               </Button>
             </>
           )}
-          {connections.error && <span role="alert">{connections.error}</span>}
+          {!active.length && connections.error && <span role="alert">{connections.error}</span>}
         </>
       )}
       {error && <span role="alert">{error}</span>}

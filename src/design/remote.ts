@@ -1,4 +1,9 @@
-import { githubAccess, withGitHubDefault, withGitHubName } from '@/domain/github';
+import { withGitHubDefault, withGitHubName } from '@/domain/github';
+import {
+  withAccountAccess,
+  withProviderDefault,
+  withProviderName,
+} from '@/domain/provider-accounts';
 import { summarizeProduction } from '@/domain/production';
 import type { RemoteClient, RemoteConnections, RemoteState } from '@/domain/remote';
 import { referenceTime as now } from './example';
@@ -96,17 +101,36 @@ export function exampleRemote(
       settings = withGitHubDefault(settings, owner);
       return settings;
     },
+    async renameProvider(provider, owner, name) {
+      settings = withProviderName(settings, provider, owner, name);
+      return settings;
+    },
+    async setProviderDefault(provider, owner) {
+      settings = withProviderDefault(settings, provider, owner);
+      return settings;
+    },
     async request(_taskId, change) {
-      if (change.action === 'remove')
-        remotes[change.id] = { ...unconfigured, githubAccount: remotes[change.id]?.githubAccount };
+      if (change.action === 'remove') {
+        const { githubAccount, azureAccount, vercelAccount } = remotes[change.id];
+        remotes[change.id] = { ...unconfigured, githubAccount, azureAccount, vercelAccount };
+      }
       if (change.action === 'configure') {
-        const { id, config, githubAccount = remotes[change.id]?.githubAccount } = change;
+        const previous = remotes[change.id];
+        const {
+          id,
+          config,
+          githubAccount = previous?.githubAccount,
+          azureAccount = previous?.azureAccount,
+          vercelAccount = previous?.vercelAccount,
+        } = change;
         const excluded = config.deployment.provider === 'none';
         const sample = config.url === azure ? pending : live;
         remotes[id] = {
           ...sample,
           config,
           githubAccount: githubAccount ?? undefined,
+          azureAccount: azureAccount ?? undefined,
+          vercelAccount: vercelAccount ?? undefined,
           deployment:
             excluded || config.deployment.provider === 'unconfigured'
               ? {
@@ -122,10 +146,7 @@ export function exampleRemote(
       const values = Object.values(remotes);
       return {
         remotes: Object.fromEntries(
-          Object.entries(remotes).map(([id, state]) => [
-            id,
-            { ...state, githubAccess: githubAccess(settings, state) },
-          ]),
+          Object.entries(remotes).map(([id, state]) => [id, withAccountAccess(settings, state)]),
         ),
         summary: values.some((v) => v.config)
           ? {

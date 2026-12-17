@@ -21,52 +21,91 @@ import {
 } from '../domain/github';
 import { validProductionEndpoint } from '../domain/production';
 import {
+  hasProviderConnection,
+  isProviderDisplayName,
+  normalizeProviderOwner,
+  providerAccess,
+  ProviderAccountUnavailableError,
+} from '../domain/provider-accounts';
+import {
   providers,
-  type GitHubAccount,
   type Provider,
+  type ProviderAccount,
   type RemoteConnections,
 } from '../domain/remote';
 
-const githubOwner = z.string().transform(normalizeGitHubOwner).pipe(z.string());
-const githubName = z.strictObject({
-  owner: githubOwner.nullable(),
-  name: z.string().refine(isGitHubDisplayName),
-});
+function accountFields(provider: Provider) {
+  const key = z
+    .string()
+    .transform((value) => normalizeOwner(provider, value))
+    .pipe(z.string());
+  const account = z.strictObject({
+    owner: key.nullable(),
+    name: z.string().refine(provider === 'github' ? isGitHubDisplayName : isProviderDisplayName),
+  });
+  return {
+    owners: z
+      .array(key)
+      .transform((keys) => [...new Set(keys)].sort())
+      .optional(),
+    defaultOwner: key.optional(),
+    names: z.array(account).optional(),
+  };
+}
+const github = accountFields('github');
+const azure = accountFields('azure');
+const vercel = accountFields('vercel');
 
 export { hasGitHubConnection };
 
 const config = z
   .strictObject({
     github: z.boolean(),
-    githubOwners: z
-      .array(githubOwner)
-      .transform((owners) => [...new Set(owners)].sort())
-      .optional(),
-    githubDefaultOwner: githubOwner.optional(),
-    githubNames: z.array(githubName).optional(),
+    githubOwners: github.owners,
+    githubDefaultOwner: github.defaultOwner,
+    githubNames: github.names,
     azure: z.boolean(),
+    azureOwners: azure.owners,
+    azureDefaultOwner: azure.defaultOwner,
+    azureNames: azure.names,
     vercel: z.boolean(),
+    vercelOwners: vercel.owners,
+    vercelDefaultOwner: vercel.defaultOwner,
+    vercelNames: vercel.names,
     endpoints: z.array(z.string().refine(validProductionEndpoint)),
   })
-  .refine((settings) => {
-    const owners = settings.githubNames?.map(({ owner }) => owner) ?? [];
-    return (
-      (settings.githubDefaultOwner === undefined ||
-        hasGitHubConnection(settings, settings.githubDefaultOwner)) &&
-      new Set(owners).size === owners.length &&
-      owners.every((owner) => hasGitHubConnection(settings, owner))
-    );
-  });
+  .refine((settings) =>
+    providers.every((provider) => {
+      const connected = (owner: string | null) =>
+        provider === 'github'
+          ? hasGitHubConnection(settings, owner)
+          : hasProviderConnection(settings, provider, owner);
+      const fallback = settings[`${provider}DefaultOwner`];
+      const owners = settings[`${provider}Names`]?.map(({ owner }) => owner) ?? [];
+      return (
+        (fallback === undefined || connected(fallback)) &&
+        new Set(owners).size === owners.length &&
+        owners.every(connected)
+      );
+    }),
+  );
 
 export const remoteConfigPath = () => join(resolveDataDir(), 'remote.json');
+
+function normalizeOwner(provider: Provider, value: string) {
+  return provider === 'github'
+    ? normalizeGitHubOwner(value)
+    : normalizeProviderOwner(provider, value);
+}
 
 export function providerOwner(provider: Provider, owner?: string) {
   if (!providers.includes(provider)) throw new Error('Invalid provider.');
   if (owner === undefined) return;
-  if (provider !== 'github') throw new Error('Only GitHub supports an owner.');
-  const key = typeof owner === 'string' && normalizeGitHubOwner(owner);
-  if (!key) throw new Error('Enter a GitHub owner without @, spaces or a repository name.');
-  return key;
+  const key = typeof owner === 'string' && normalizeOwner(provider, owner);
+  if (key) return key;
+  if (provider === 'azure') throw new Error('Enter an Azure DevOps organization name.');
+  if (provider === 'vercel') throw new Error('Enter a Vercel team ID or local account key.');
+  throw new Error('Enter a GitHub owner without @, spaces or a repository name.');
 }
 
 export function remoteService(provider: Provider, owner?: string) {
@@ -132,21 +171,29 @@ export async function keychainToken(provider: Provider, owner?: string) {
 export async function readRemoteToken(
   provider: Provider,
   owner?: string,
-  githubAccount?: GitHubAccount,
+  account?: ProviderAccount,
 ) {
   const key = providerOwner(provider, owner);
-  if (provider !== 'github' && githubAccount !== undefined)
-    throw new Error('Only GitHub supports a project account.');
   const settings = getConnections();
-  if (provider !== 'github') return settings[provider] ? keychainToken(provider) : undefined;
   // Resolve once. A missing or unreadable selected entry must surface as an
   // error instead of retrying with credentials intended for another account.
-  const selected = githubCredential(settings, key, githubAccount);
-  if (selected.kind === 'public') return;
+  let credential: string | undefined;
+  if (provider === 'github') {
+    const selected = githubCredential(settings, key, account);
+    if (selected.kind === 'public') return;
+    credential = selected.kind === 'owner' ? selected.owner : undefined;
+  } else {
+    const selected = providerAccess(settings, provider, key, account);
+    if (!('owner' in selected)) return;
+    if (selected.unavailable) throw new ProviderAccountUnavailableError(provider);
+    credential = selected.owner ?? undefined;
+  }
   try {
-    return await keychainToken('github', selected.kind === 'owner' ? selected.owner : undefined);
+    return await keychainToken(provider, credential);
   } catch (error) {
-    if (githubAccount !== undefined) throw new GitHubAccountUnavailableError();
-    throw error;
+    if (!account) throw error;
+    throw provider === 'github'
+      ? new GitHubAccountUnavailableError()
+      : new ProviderAccountUnavailableError(provider);
   }
 }

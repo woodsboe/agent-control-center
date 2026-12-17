@@ -16,15 +16,15 @@ Review status summarizes votes. Branch policies can impose other requirements. C
 
 Use **Settings → Connections** to see configured providers. Run the relevant commands from the dashboard project, with the same data directory as the running app. Enter each token at the hidden prompt. Keep tokens out of commands, URLs, chats and tracked files.
 
-| Provider              | Setup command                      | Access used                                                                                                                                                                                                                                                                                 |
-| --------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GitHub.com            | `pnpm remote setup github <owner>` | Public repositories can use anonymous access. For private repositories or higher limits, grant read access to Contents, [Pull requests](https://docs.github.com/en/rest/pulls/pulls) and [Actions](https://docs.github.com/en/rest/actions/workflow-runs) for the selected repositories.    |
-| Azure DevOps Services | `pnpm remote setup azure`          | Use a PAT with [Code](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-requests?view=azure-devops-rest-7.1) and [Build](https://learn.microsoft.com/en-us/rest/api/azure/devops/build/builds/list?view=azure-devops-rest-7.1) read access to the project. |
-| Vercel                | `pnpm remote setup vercel`         | The token must be able to read the project’s production alias, deployments and rolling release information.                                                                                                                                                                                 |
+| Provider              | Setup command                               | Access used                                                                                                                                                                                                                                                                                 |
+| --------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub.com            | `pnpm remote setup github <owner>`          | Public repositories can use anonymous access. For private repositories or higher limits, grant read access to Contents, [Pull requests](https://docs.github.com/en/rest/pulls/pulls) and [Actions](https://docs.github.com/en/rest/actions/workflow-runs) for the selected repositories.    |
+| Azure DevOps Services | `pnpm remote setup azure <organization>`    | Use a PAT with [Code](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-requests?view=azure-devops-rest-7.1) and [Build](https://learn.microsoft.com/en-us/rest/api/azure/devops/build/builds/list?view=azure-devops-rest-7.1) read access to the project. |
+| Vercel                | `pnpm remote setup vercel <team-id-or-key>` | The token must be able to read the project’s production alias, deployments and rolling release information.                                                                                                                                                                                 |
 
-Setup verifies that macOS Keychain saved the complete token. **Configured** means the local connection was saved. **Save and check** tests provider access for the selected repository. Repeat setup to rotate a token. Use **Manage** for GitHub removal commands or run `pnpm remote remove azure` or `pnpm remote remove vercel` for the other providers. Select **Refresh** after a change.
+Setup verifies that macOS Keychain saved the complete token. **Configured** means the local connection was saved. **Save and check** tests provider access for the selected repository. Repeat setup to rotate a token. Use **Manage** for the exact setup and removal commands for each connection. Select **Refresh** after a change.
 
-The dashboard stores connection flags, GitHub owners, the default account selection, display names and approved version URLs in `remote.json` in its data directory. Each GitHub owner and the original GitHub token have separate Keychain entries for that directory. The local SQLite database stores remote mappings and the latest evidence. Assignment lists receive only aggregate production status, counts and freshness. The dashboard uses read-only provider requests. Removing a local mapping leaves the repository, PR and deployment untouched.
+The dashboard stores connection flags, account identifiers, per-provider defaults, display names and approved version URLs in `remote.json` in its data directory. Each provider and account has a separate Keychain entry for that directory. The local SQLite database stores remote mappings and the latest evidence. Assignment lists receive only aggregate production status, counts and freshness. The dashboard uses read-only provider requests. Removing a local mapping leaves the repository, PR and deployment untouched.
 
 ### Use multiple GitHub owners
 
@@ -69,6 +69,31 @@ The selected connection takes priority over both owner matching and the default 
 Changing the display name or replacing the token preserves the selection. If you remove a selected connection, checks stop until you reconnect it or save another choice. This also applies to the original token when explicitly selected. Azure DevOps uses its own connection.
 
 See the [repository account designs](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=65-9804), [project folder design](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=62-9725) and [interactive account picker](http://127.0.0.1:6006/?path=/story/patterns-github-owners--project-override).
+
+### Use multiple Azure DevOps and Vercel accounts
+
+1. In **Settings → Connections**, choose **Azure DevOps → Add organization** or **Vercel → Add account**.
+2. Enter the Azure DevOps organization from the repository URL, or the exact Vercel team ID from the deployment settings. You can also use a local Vercel key such as `personal` for an account you want to select manually or make the default.
+3. Choose the token link, then copy and run the generated command in the dashboard project. Use a separate [Azure DevOps PAT](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops) for each organization or a [Vercel access token](https://vercel.com/account/tokens) with access to the project. Enter the token only at the hidden prompt. Choose **Refresh** in Connections.
+
+For example, the following commands connect two organizations, one team and a personal account.
+
+```sh
+pnpm remote setup azure studio-north
+pnpm remote setup azure client
+pnpm remote setup vercel team_Example
+pnpm remote setup vercel personal
+```
+
+**Manage a connection.** Enter a **Display name** and choose **Save name**, or clear the field to restore the original label. Renaming a connection keeps its token and project choices. Run the setup command again to rotate a token. The removal command deletes just that local connection. For example, `pnpm remote remove vercel personal` leaves the team token intact.
+
+**Change the default.** Each provider has its own **Make default** action. Existing tokens set up without an organization or key remain available as **Original token** and start as the default. Select **Make default** on the original token to restore it. With only named accounts, use **Clear default** to require an exact match or a project selection. Removing a named default restores the original token if present.
+
+**Choose per project.** In **Git & deployments → Edit** or **Track remote**, select an **Azure DevOps account** for an Azure repository. Choose **Vercel** for production verification to select a **Vercel account** independently of the Git host. **Save and check** applies each choice to the main project folder across assignments and linked worktrees. A separate clone keeps its own choices. Return either picker to **Automatic** to clear just that override.
+
+**Automatic matching.** Azure DevOps matches the organization in the repository URL, ignoring capitalization. Vercel matches the exact, case-sensitive **Team ID**. An unmatched project uses that provider’s default. A local Vercel key never replaces the team ID sent to Vercel. Without a match or default, connect or select an account to verify access. A removed explicit selection appears as **unavailable**. The dashboard never retries with a different token after an access failure.
+
+The repository card shows which account the next check will use beneath the Git link and the Vercel status. **Checked** refers to the previous verification. See the [account designs](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=71-9822) and [interactive examples](http://127.0.0.1:6006/?path=/story/patterns-provider-accounts--saved-accounts).
 
 ## Verify Vercel
 

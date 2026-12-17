@@ -2,14 +2,21 @@ import { randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import {
   remoteStaleMs,
+  type AccountProvider,
   type DeploymentStatus,
   type GitHubAccount,
+  type ProviderAccount,
   type RemoteConfig,
   type RemoteState,
 } from '../../src/domain/remote';
 import { summarizeProduction } from '../../src/domain/production';
 import type { Db } from './database';
-import { githubProjectAccounts as accounts, remotes, repositoryLinks } from './schema';
+import {
+  githubProjectAccounts as accounts,
+  providerProjectAccounts as providers,
+  remotes,
+  repositoryLinks,
+} from './schema';
 
 export type SavedRemote = typeof remotes.$inferSelect;
 
@@ -97,10 +104,30 @@ export function remoteStore(db: Db) {
         .where(eq(repositoryLinks.id, id))
         .get();
     },
-    configureRemote(id: string, config: RemoteConfig, account?: GitHubAccount | null) {
+    providerAccounts(id: string) {
+      const selected: Partial<Record<AccountProvider, ProviderAccount>> = {};
+      const rows = db
+        .select({ provider: providers.provider, owner: providers.owner })
+        .from(providers)
+        .innerJoin(repositoryLinks, eq(repositoryLinks.mainPath, providers.mainPath))
+        .where(eq(repositoryLinks.id, id))
+        .all();
+      for (const { provider, owner } of rows) selected[provider] = { owner };
+      return selected;
+    },
+    configureRemote(
+      id: string,
+      config: RemoteConfig,
+      account?: GitHubAccount | null,
+      selections: Partial<Record<AccountProvider, ProviderAccount | null>> = {},
+    ) {
       return db.transaction(
         (tx) => {
-          if (account !== undefined) {
+          if (
+            account !== undefined ||
+            selections.azure !== undefined ||
+            selections.vercel !== undefined
+          ) {
             // Resolve the folder from the verified checkout, never from a browser-supplied path.
             const link = tx
               .select({ mainPath: repositoryLinks.mainPath })
@@ -114,8 +141,25 @@ export function remoteStore(db: Db) {
                 .values({ mainPath, owner: account.owner })
                 .onConflictDoUpdate({ target: accounts.mainPath, set: { owner: account.owner } })
                 .run();
-            } else {
+            } else if (account === null) {
               tx.delete(accounts).where(eq(accounts.mainPath, mainPath)).run();
+            }
+            for (const provider of ['azure', 'vercel'] as const) {
+              const choice = selections[provider];
+              if (choice === undefined) continue;
+              if (choice === null) {
+                tx.delete(providers)
+                  .where(and(eq(providers.mainPath, mainPath), eq(providers.provider, provider)))
+                  .run();
+              } else {
+                tx.insert(providers)
+                  .values({ mainPath, provider, owner: choice.owner })
+                  .onConflictDoUpdate({
+                    target: [providers.mainPath, providers.provider],
+                    set: { owner: choice.owner },
+                  })
+                  .run();
+              }
             }
             // An in-flight check with the old account must not overwrite a newer check.
             const siblings = tx

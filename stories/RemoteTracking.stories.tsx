@@ -9,7 +9,8 @@ import { example, referenceTime as now } from '@/design/example';
 import { figmaDesign } from '@/design/figma';
 import { exampleRemote, live, pending, unconfigured, endpoint } from '@/design/remote';
 import { checkoutExamples, exampleRepositories } from '@/design/repositories';
-import { githubAccess, GitHubAccountUnavailableError } from '@/domain/github';
+import { GitHubAccountUnavailableError } from '@/domain/github';
+import { withAccountAccess } from '@/domain/provider-accounts';
 import { remoteStaleMs, type RemoteConnections, type RemoteState } from '@/domain/remote';
 import { defaultTerminal } from '@/domain/repositories';
 import { collect } from '@/domain/view';
@@ -51,18 +52,13 @@ function Evidence({
   state: RemoteState;
   settings?: Partial<RemoteConnections>;
 }) {
-  const access = githubAccess(
-    { github: false, azure: false, vercel: false, endpoints: [], ...settings },
+  const resolved = withAccountAccess(
+    { github: false, azure: true, vercel: true, endpoints: [], ...settings },
     state,
   );
   return (
     <div style={{ maxWidth: 380 }}>
-      <RemoteEvidence
-        state={{ ...state, githubAccess: access }}
-        now={now}
-        busy={false}
-        edit={() => {}}
-      />
+      <RemoteEvidence state={resolved} now={now} busy={false} edit={() => {}} />
     </div>
   );
 }
@@ -77,7 +73,8 @@ export const MultipleServices: Story = {
     const frontend = within(canvas.getByRole('region', { name: 'montana.next' }));
     await expect(frontend.getByText('Owner account · Studio North · @example')).toBeVisible();
     const backend = within(canvas.getByRole('region', { name: 'montana.api' }));
-    await expect(backend.queryByText(/account ·/)).not.toBeInTheDocument();
+    await expect(backend.getByText('Default account · Original token')).toBeVisible();
+    await expect(frontend.getByText('Vercel · Default account · Original token')).toBeVisible();
     await expect(frontend.getByRole('link', { name: 'PR #284 · Merged' })).toHaveAttribute(
       'href',
       live.git.pr.url,
@@ -165,7 +162,7 @@ export const UnavailableAccount: Story = {
   ),
   play: async ({ canvas }) => {
     await expect(canvas.getByText('Project account · @jules (unavailable)')).toBeVisible();
-    await expect(canvas.queryByText(/Default account/)).not.toBeInTheDocument();
+    await expect(canvas.queryByText(/^Default account/)).not.toBeInTheDocument();
   },
 };
 export const VercelSetup: Story = {

@@ -39,6 +39,8 @@ Open **Git & deployments → Track remote** on each linked checkout. Review the 
 
 Public GitHub works without setup. For private repositories across personal and organization accounts, open **Settings → Connections → GitHub → Add owner**. Add one [fine-grained token per GitHub owner](docs/remote-tracking.md#use-multiple-github-owners). Automatic selection uses the repository owner and then the default account. To override both, [choose a GitHub account for the project folder](docs/remote-tracking.md#choose-a-github-account-for-a-project-folder) in **Track remote** or **Edit**. The [provider setup guide](docs/remote-tracking.md) also covers Azure DevOps, Vercel and HTTPS version endpoints.
 
+For [Azure DevOps and Vercel accounts](docs/remote-tracking.md#use-multiple-azure-devops-and-vercel-accounts), choose **Add organization** or **Add account** in **Settings → Connections**. Use **Manage** to rename a connection or change that provider’s default. Each repository card shows the Git and deployment accounts separately. You can override either one for a project folder and its linked worktrees.
+
 The dashboard only marks an assignment **Live** when fresh production checks cover every required service. A merged PR or successful build alone cannot establish that.
 
 See the [Git & deployments design](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=47-9172) and the [interactive stories](http://127.0.0.1:6006/?path=/story/patterns-git-deployments--multiple-services).

@@ -20,7 +20,14 @@ function client(
   githubNames?: Names,
   githubDefaultOwner?: string,
 ): RemoteClient {
-  return exampleRemote(undefined, { githubOwners, github, githubNames, githubDefaultOwner });
+  return exampleRemote(undefined, {
+    githubOwners,
+    github,
+    githubNames,
+    githubDefaultOwner,
+    azure: false,
+    vercel: false,
+  });
 }
 
 function design(name: string, story: string) {
@@ -446,8 +453,8 @@ export const ProjectAutomatic: Story = {
     await expect(await canvas.findByRole('button', accountButton)).toHaveTextContent('Automatic');
     await expect(canvas.getByText('Next check · Studio North · @example')).toBeVisible();
     await expect(
-      canvas.getByText('Applies to /Users/demo/www/montana.next and its worktrees.'),
-    ).toBeVisible();
+      canvas.getAllByText('Applies to /Users/demo/www/montana.next and its worktrees.'),
+    ).toHaveLength(2);
   },
 };
 
@@ -462,7 +469,7 @@ export const ProjectOverride: Story = {
     await userEvent.click(picker);
     await userEvent.click(await screen.findByRole('option', { name: 'Personal · @jules' }));
     await expect(picker).toHaveTextContent('Personal · @jules');
-    await expect(canvas.queryByText(/Next check/)).not.toBeInTheDocument();
+    await expect(canvas.queryByText(/Next check · Studio North/)).not.toBeInTheDocument();
   },
 };
 

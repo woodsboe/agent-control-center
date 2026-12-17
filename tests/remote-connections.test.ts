@@ -4,12 +4,18 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitHubAccountUnavailableError } from '../src/domain/github';
 import {
+  ProviderAccountUnavailableError,
+  withProviderDefault,
+  withProviderName,
+} from '../src/domain/provider-accounts';
+import {
   allowEndpoint,
   parseRemoteCommand,
   removeProvider,
   storeProvider,
 } from '../scripts/remote-connection';
 import {
+  editConnections,
   getConnections,
   isAllowedEndpoint,
   readRemoteToken,
@@ -118,6 +124,151 @@ describe('local provider access', () => {
   });
 });
 
+describe('Azure DevOps and Vercel accounts', () => {
+  it('accepts organization, team and local account keys in both CLI commands', () => {
+    for (const command of ['setup', 'remove']) {
+      for (const [provider, input, owner] of [
+        ['azure', 'Studio-North', 'studio-north'],
+        ['vercel', 'team_Shop-2', 'team_Shop-2'],
+        ['vercel', 'personal', 'personal'],
+      ]) {
+        expect(parseRemoteCommand([command, provider, input])).toEqual({
+          command,
+          provider,
+          owner,
+        });
+      }
+    }
+    for (const provider of ['azure', 'vercel'] as const) {
+      for (const key of ['', 'a/b', '-s', 'key\n', 'x && echo', 'AZDO_private', 'vcp_private']) {
+        expect(() => parseRemoteCommand(['setup', provider, key])).toThrow();
+        expect(() => remoteService(provider, key)).toThrow();
+      }
+    }
+    expect(security).not.toHaveBeenCalled();
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  it('keeps original and scoped Keychain entries distinct across providers', async () => {
+    for (const provider of ['github', 'azure', 'vercel'] as const) {
+      await storeProvider(provider, token);
+      await storeProvider(provider, token, 'personal');
+    }
+    const services = find.mock.calls.map(([, args]) => args[2]);
+    expect(new Set(services).size).toBe(6);
+    expect(getConnections()).toEqual({
+      github: true,
+      githubOwners: ['personal'],
+      azure: true,
+      azureOwners: ['personal'],
+      vercel: true,
+      vercelOwners: ['personal'],
+      endpoints: [],
+    });
+    expect(readFileSync(remoteConfigPath(), 'utf8')).not.toContain(token);
+    removeProvider('azure', 'PERSONAL');
+    expect(security.mock.calls.at(-1)?.[1]).toEqual([
+      'delete-generic-password',
+      '-s',
+      services[3],
+      '-a',
+      'azure',
+    ]);
+    expect(getConnections()).toEqual({
+      github: true,
+      githubOwners: ['personal'],
+      azure: true,
+      vercel: true,
+      vercelOwners: ['personal'],
+      endpoints: [],
+    });
+  });
+
+  it.each([
+    ['azure', 'studio', 'STUDIO', 'other', 'missing'],
+    ['vercel', 'team_AbC', 'team_AbC', 'personal', 'team_abc'],
+  ] as const)(
+    'uses the selected %s account exactly once and keeps names through replacement',
+    async (provider, key, match, fallback, missing) => {
+      await storeProvider(provider, token);
+      await storeProvider(provider, token, key);
+      await storeProvider(provider, token, fallback);
+      editConnections((settings) =>
+        withProviderDefault(
+          withProviderName(
+            withProviderName(settings, provider, null, 'Original'),
+            provider,
+            fallback,
+            'Studio',
+          ),
+          provider,
+          fallback,
+        ),
+      );
+      const named = getConnections();
+      await storeProvider(provider, token, fallback);
+      expect(getConnections()).toEqual(named);
+      find.mockClear();
+      await readRemoteToken(provider, match);
+      await readRemoteToken(provider, missing);
+      await readRemoteToken(provider, match, { owner: fallback });
+      await readRemoteToken(provider, match, { owner: null });
+      expect(find.mock.calls.map(([, args]) => args[2])).toEqual([
+        remoteService(provider, key),
+        remoteService(provider, fallback),
+        remoteService(provider, fallback),
+        remoteService(provider),
+      ]);
+      find
+        .mockClear()
+        .mockImplementationOnce((_cmd, _args, _options, done) => done(new Error(token)));
+      await expect(readRemoteToken(provider, match, { owner: fallback })).rejects.toThrow(
+        ProviderAccountUnavailableError,
+      );
+      expect(find).toHaveBeenCalledTimes(1);
+      removeProvider(provider, fallback);
+      expect(getConnections()[`${provider}Names`]).toEqual([{ owner: null, name: 'Original' }]);
+      expect(getConnections()[`${provider}DefaultOwner`]).toBeUndefined();
+      find.mockClear();
+      await expect(readRemoteToken(provider, match, { owner: fallback })).rejects.toThrow(
+        ProviderAccountUnavailableError,
+      );
+      expect(find).not.toHaveBeenCalled();
+      await readRemoteToken(provider, missing);
+      expect(find.mock.calls[0][1][2]).toBe(remoteService(provider));
+      removeProvider(provider);
+      expect(getConnections()[`${provider}Names`]).toBeUndefined();
+      find.mockClear();
+      await expect(readRemoteToken(provider, match, { owner: null })).rejects.toThrow(
+        ProviderAccountUnavailableError,
+      );
+      expect(await readRemoteToken(provider, missing)).toBeUndefined();
+      expect(find).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects invalid names, stale defaults and duplicate labels without reading any secrets', async () => {
+    const settings = { ...getConnections(), azureOwners: ['Org'], vercelOwners: ['team_AbC'] };
+    for (const bad of [
+      { azureDefaultOwner: 'missing' },
+      {
+        azureNames: [
+          { owner: 'org', name: 'Web' },
+          { owner: 'ORG', name: 'Owner' },
+        ],
+      },
+      { vercelDefaultOwner: 'team_abc' },
+      { vercelNames: [{ owner: null, name: 'Default' }] },
+      { vercelOwners: ['-o'] },
+      { vercelNames: [{ owner: 'team_AbC', name: 'vcp_example' }] },
+    ]) {
+      writeFileSync(remoteConfigPath(), JSON.stringify({ ...settings, ...bad }));
+      await expect(readRemoteToken('azure', 'org')).rejects.toThrow('Invalid remote.json.');
+    }
+    expect(find).not.toHaveBeenCalled();
+  });
+});
+
 describe('GitHub owner connections', () => {
   it('reads only the selected project credential and stops if it is missing or unreadable', async () => {
     writeFileSync(
@@ -152,7 +303,7 @@ describe('GitHub owner connections', () => {
       );
     }
     await expect(readRemoteToken('azure', undefined, { owner: 'other' })).rejects.toThrow(
-      'Only GitHub',
+      ProviderAccountUnavailableError,
     );
     expect(find).not.toHaveBeenCalled();
     await readRemoteToken('github', 'acme');
@@ -185,8 +336,8 @@ describe('GitHub owner connections', () => {
       ['remove', 'github', '@acme'],
       ['setup', 'github', 'org/repo'],
       ['setup', 'github', 'acme', 'extra'],
-      ['setup', 'azure', 'acme'],
-      ['remove', 'vercel', 'acme'],
+      ['setup', 'azure', 'acme', 'extra'],
+      ['remove', 'vercel', 'acme', 'extra'],
       ['allow', url, 'acme'],
       ['disallow', url, ''],
     ])
@@ -209,8 +360,8 @@ describe('GitHub owner connections', () => {
       ['github', 'a/b'],
       ['github', '-s'],
       ['github', 'org\n'],
-      ['azure', 'acme'],
-      ['vercel', 'acme'],
+      ['azure', 'acme/api'],
+      ['vercel', 'acme team'],
     ] as const) {
       await expect(storeProvider(provider, token, owner)).rejects.toThrow();
       expect(() => removeProvider(provider, owner)).toThrow();
