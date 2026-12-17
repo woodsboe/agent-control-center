@@ -7,7 +7,7 @@ import { recoverFolders } from '../packages/codex-hooks/recover-folders';
 import { openTracker, type Tracker } from '../packages/tracker';
 import { POST } from '../src/app/api/projects/route';
 import { example } from '../src/design/example';
-import { applyProjectAction, folderLabel, projectCatalog } from '../src/domain/projects';
+import { applyProjectAction, projectCatalog } from '../src/domain/projects';
 import { collect } from '../src/domain/view';
 
 it('derives projects from displayed assignments and keeps session-only names out of the list', () => {
@@ -24,11 +24,42 @@ it('derives projects from displayed assignments and keeps session-only names out
     ['Personal', 2],
     ['Verdo', 2],
   ]);
-  expect(folders).toEqual([
-    { name: 'memories', sessions: 2, project: null },
-    { name: 'Montana', sessions: 1, project: null },
-    { name: 'src', sessions: 1, project: null },
+  expect(folders).toEqual([]);
+});
+
+it('lists a folder once its full path is known and skips other sessions with the same label', () => {
+  const data = example();
+  data.sessions = [undefined, 'memories', '/work/memories'].map((cwd, i) => ({
+    ...data.sessions[i],
+    project: 'memories',
+    cwd,
+  }));
+  expect(projectCatalog(data).folders).toEqual([
+    { name: '/work/memories', sessions: 1, project: null },
   ]);
+  expect(data.sessions).toHaveLength(3);
+});
+
+it('keeps hidden paths restorable after their last session disappears', () => {
+  const data = example();
+  const paths = ['/work/src', '/other/src', '/work/src/tests', '/work/SRC'];
+  data.sessions = paths.map((cwd, i) => ({ ...data.sessions[i], cwd }));
+  const hide = (folder: string, hidden: boolean) => {
+    data.projectSettings = applyProjectAction(data, { type: 'folderVisibility', folder, hidden });
+  };
+  hide('/work/src', true);
+  const catalog = projectCatalog(data);
+  expect(catalog.hiddenFolders).toEqual(new Set(['/work/src']));
+  expect(catalog.folders).toHaveLength(paths.length);
+  hide('/work/src', true);
+  hide('/other/src', true);
+  expect(data.projectSettings?.hiddenFolders).toEqual(['/other/src', '/work/src']);
+  data.sessions = [];
+  hide('/other/src', false);
+  expect(projectCatalog(data).folders).toEqual([{ name: '/work/src', sessions: 0, project: null }]);
+  hide('/work/src', false);
+  expect(data.projectSettings?.hiddenFolders).toBeUndefined();
+  expect(projectCatalog(data).folders).toEqual([]);
 });
 
 it('routes former names through merges, case changes and renaming back, without changing Jira', () => {
@@ -110,12 +141,38 @@ describe('local project management', () => {
       { type: 'assign', folder: '/a/./src', project: 'Studio' },
       { type: 'assign', folder: '/a/\u0000src', project: 'Studio' },
       { type: 'assign', folder: '..', project: null },
+      { type: 'folderVisibility', folder: 'src', hidden: true },
+      { type: 'folderVisibility', folder: '/a/../src', hidden: false },
+      { type: 'folderVisibility', folder: '/a/src', hidden: 'yes' },
       { type: 'visibility', name: 'Studio', hidden: 'yes' },
       { type: 'remove' },
     ])
       expect((await post({ action, revision: 0 })).status).toBe(400);
     expect((await post({ action: request.action })).status).toBe(400);
     expect(db.snapshot().projectSettings).toBeUndefined();
+  });
+
+  it('keeps a hidden folder assigned through merges, restarts and restoration', async () => {
+    const folder = '/work/src';
+    const visibility = (revision: number, hidden: boolean) =>
+      post({ revision, action: { type: 'folderVisibility', folder, hidden } });
+    db.updateProjects(0, { type: 'create', name: 'Shop' });
+    db.updateProjects(1, { type: 'create', name: 'Studio' });
+    db.updateProjects(2, { type: 'assign', project: 'Shop', folder });
+    expect((await visibility(3, true)).status).toBe(200);
+    db.updateProjects(4, { type: 'merge', name: 'Shop', to: 'Studio' });
+    db.close();
+    db = openTracker(directory);
+    const before = projectCatalog(db.snapshot());
+    expect(before.hiddenFolders.has(folder)).toBe(true);
+    expect(before.folders).toEqual([{ name: folder, project: 'Studio', sessions: 0 }]);
+    expect(() => db.updateProjects(5, { type: 'delete', name: 'Studio' })).toThrow(/folders/);
+    expect((await visibility(4, false)).status).toBe(409);
+    expect((await visibility(5, false)).status).toBe(200);
+    const restored = projectCatalog(db.snapshot());
+    expect(restored.hiddenFolders.size).toBe(0);
+    expect(restored.folders).toEqual(before.folders);
+    expect(restored.projects).toEqual(before.projects);
   });
 
   it('persists aliases and explicit folder rules across tracker restarts and future hooks', async () => {
@@ -241,14 +298,8 @@ it('keeps duplicate folder names distinct and never expands a legacy rule to all
     cwd,
     project: cwd?.split('/').pop() ?? 'src',
   }));
-  expect(paths.map((path) => folderLabel(path, paths))).toEqual([
-    'a/shop/src',
-    'b/shop/src',
-    'c/src',
-    'other',
-  ]);
   expect(projectCatalog(data).folders.filter((f) => f.project)).toEqual([
-    { name: 'src', sessions: 1, project: 'Montana' },
+    { name: 'src', sessions: 0, project: 'Montana' },
   ]);
   const assign = (folder: string, project: string | null) => {
     data.projectSettings = applyProjectAction(data, { type: 'assign', folder, project });
@@ -262,5 +313,5 @@ it('keeps duplicate folder names distinct and never expands a legacy rule to all
     { name: paths[0], sessions: 1, project: 'Personal' },
     { name: paths[1], sessions: 1, project: 'Montana' },
   ]);
-  expect(folders.find((f) => f.name === 'src')?.project).toBeNull();
+  expect(folders.some((f) => f.name === 'src')).toBe(false);
 });

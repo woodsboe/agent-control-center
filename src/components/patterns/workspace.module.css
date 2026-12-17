@@ -106,21 +106,6 @@
   background: var(--color-bg-primary);
   color: var(--color-text-primary);
 }
-.projects ul {
-  margin: 0 0 var(--spacing-xxs);
-  padding: 0 0 0 38px;
-  list-style: none;
-  font: var(--type-small);
-  color: var(--color-text-secondary);
-}
-.projects li {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.projects li + li {
-  margin-top: var(--spacing-xxs);
-}
 .navigation footer {
   margin-top: auto;
 }

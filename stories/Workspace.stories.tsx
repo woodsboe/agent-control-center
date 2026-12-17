@@ -313,6 +313,7 @@ const emptyData: WorkspaceProps['data'] = {
   deliverables: [],
   events: [],
 };
+const memoryFolder = '/work/.codex/memories';
 const projectArgs = {
   initialView: 'Projects',
   data: {
@@ -330,6 +331,7 @@ const projectArgs = {
     ],
     sessions: Object.entries({
       memories: 2,
+      [memoryFolder]: 1,
       '/work/montana.episerver/src': 4,
       '/work/montana.next': 8,
       '/work/studio/src': 1,
@@ -383,7 +385,7 @@ export const ManageProjects: Story = {
     docs: {
       description: {
         story:
-          'Show or hide sidebar entries and assign session folders by full path. The two src folders can belong to different projects. Changes stay in this preview.',
+          'The sidebar lists projects only. Manage projects lets you assign folders by full path, so the two src folders can belong to different projects. Changes stay in this preview.',
       },
     },
   },
@@ -391,8 +393,17 @@ export const ManageProjects: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Show Sandbox' }));
     await userEvent.click(await canvas.findByRole('button', { name: 'Hide Sandbox' }));
     await expect(await canvas.findByRole('button', { name: 'Show Sandbox' })).toBeVisible();
-    await expect(canvas.getByText(/Path unavailable/)).toBeVisible();
+    await expect(canvas.queryByText('memories')).not.toBeInTheDocument();
+    await expect(canvas.queryByText(/Path unavailable/)).not.toBeInTheDocument();
     await expect(canvas.queryByRole('button', { name: /Assign memories/ })).not.toBeInTheDocument();
+    const hide = 'Hide folder ' + memoryFolder;
+    await userEvent.click(canvas.getByRole('button', { name: hide }));
+    await userEvent.click(await canvas.findByRole('button', { name: 'Show hidden folders (1)' }));
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Restore folder ' + memoryFolder }),
+    );
+    await waitFor(() => expect(canvas.getByRole('button', { name: hide })).toHaveFocus());
+    await expect(canvas.queryByRole('button', { name: /hidden folders/ })).not.toBeInTheDocument();
     const folder = canvas.getByRole('button', { name: /Assign \/work\/studio\/src/ });
     await expect(folder).toHaveTextContent('Unassigned');
     for (const name of ['Personal', 'Unassigned']) {
@@ -407,6 +418,60 @@ export const ManageProjects: Story = {
       canvas.getByRole('button', { name: /Assign \/work\/montana\.next/ }),
     ).toHaveTextContent('Montana');
   },
+};
+
+export const HideFolder: Story = {
+  args: projectArgs,
+  parameters: {
+    design: figmaDesign('HideFolder'),
+    docs: {
+      description: {
+        story:
+          'Hide one exact path from Session folders. Keyboard focus moves to Show hidden folders. The project link and session history stay intact.',
+      },
+    },
+  },
+  play: async ({ canvas }) => {
+    const hide = canvas.getByRole('button', { name: 'Hide folder ' + memoryFolder });
+    hide.focus();
+    await userEvent.keyboard('{Enter}');
+    const toggle = await canvas.findByRole('button', { name: 'Show hidden folders (1)' });
+    await waitFor(() => expect(toggle).toHaveFocus());
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(canvas.queryByText(memoryFolder)).not.toBeInTheDocument();
+  },
+};
+
+export const RestoreFolder: Story = {
+  args: {
+    ...projectArgs,
+    data: {
+      ...projectArgs.data,
+      projectSettings: { ...projectArgs.data.projectSettings, hiddenFolders: [memoryFolder] },
+    },
+  },
+  parameters: {
+    design: figmaDesign('RestoreFolder'),
+    docs: {
+      description: {
+        story:
+          'Expand the hidden list with Enter or Space. Restore returns focus to the folder’s Hide button.',
+      },
+    },
+  },
+  play: async ({ canvas }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Show hidden folders (1)' }));
+    await expect(
+      await canvas.findByRole('button', { name: 'Restore folder ' + memoryFolder }),
+    ).toBeVisible();
+    await expect(canvas.getByText('1 session · Unassigned')).toBeVisible();
+  },
+};
+
+export const RestoreFolderMobile: Story = {
+  ...RestoreFolder,
+  globals: { viewport: { value: 'mobile1' }, theme: 'dark' },
+  parameters: { design: figmaDesign('RestoreFolderMobile') },
 };
 
 export const LegacyFolderRule: Story = {
@@ -464,9 +529,14 @@ export const ProjectsMobile: Story = {
 };
 
 export const ProjectsEmpty: Story = {
-  args: { initialView: 'Projects', data: emptyData },
+  args: {
+    initialView: 'Projects',
+    data: { ...emptyData, sessions: projectArgs.data.sessions.filter((session) => !session.cwd) },
+  },
   parameters: { design: figmaDesign('ProjectsEmpty') },
   play: async ({ canvas }) => {
+    await expect(canvas.getByText('No folder paths recorded yet.')).toBeVisible();
+    await expect(canvas.queryByText('memories')).not.toBeInTheDocument();
     const create = await startProject('Studio');
     await userEvent.click(create.getByRole('button', { name: 'Create project' }));
     await expect(await canvas.findByRole('button', { name: 'Hide Studio' })).toBeVisible();

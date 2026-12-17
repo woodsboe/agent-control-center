@@ -80,6 +80,7 @@ export async function completeAssignment(req: Request) {
 }
 
 const name = z.string().min(1).max(240);
+const folder = z.string().min(1).max(4096);
 const projectInput = z.strictObject({
   revision: z.int().nonnegative(),
   action: z.discriminatedUnion('type', [
@@ -87,12 +88,9 @@ const projectInput = z.strictObject({
     z.strictObject({ type: z.literal('rename'), name, to: name }),
     z.strictObject({ type: z.literal('merge'), name, to: name }),
     z.strictObject({ type: z.literal('visibility'), name, hidden: z.boolean() }),
+    z.strictObject({ type: z.literal('folderVisibility'), folder, hidden: z.boolean() }),
     z.strictObject({ type: z.literal('delete'), name }),
-    z.strictObject({
-      type: z.literal('assign'),
-      folder: z.string().min(1).max(4096),
-      project: name.nullable(),
-    }),
+    z.strictObject({ type: z.literal('assign'), folder, project: name.nullable() }),
   ]),
 });
 export async function updateProjects(req: Request) {

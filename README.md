@@ -25,9 +25,11 @@ Choose **Manage** beside **Projects** in the sidebar. Projects come from assignm
 - In the **…** menu, **Rename** and **Merge into…** keep assignment history and folder rules. Old names continue to route new assignments to the destination. Merging is permanent. These preferences stay local and leave Jira, Git and Codex unchanged.
 - **Delete…** is available only when there are no assignments, including completed ones, and no assigned folders.
 
-Under **Session folders**, select a project beside the full path or choose **Unassigned** to clear the rule. Assigning `/work/shop/src` leaves `/work/studio/src` and `/work/shop/src/tests` unchanged. The sidebar shows enough of each path to distinguish matching names. Hover over a label to see the full path. Sessions linked to an assignment also appear under that assignment’s project.
+The sidebar lists project names only. In **Manage projects → Session folders**, select a project beside the full path or choose **Unassigned** to clear the rule. Assigning `/work/shop/src` leaves `/work/studio/src` and `/work/shop/src/tests` unchanged. Sessions linked to an assignment also appear under that assignment’s project.
 
-Older rules based on a folder name are inactive. Remove the old rule and assign individual paths. Sessions marked **Path unavailable** remain in **Agents**. A new Codex event can supply the missing path. For older sessions, see [Recover session folders](docs/tracking.md#recover-session-folders).
+Choose **Hide** beside a folder to remove that exact path from **Session folders**. The preference persists across restarts and new sessions. Its project assignment and session history stay intact. To bring it back, expand **Show hidden folders** and choose **Restore**.
+
+Sessions without a recorded path stay in **Agents**. Their folders appear in **Manage projects** once Codex reports a full path. Older rules based on a folder name are inactive and can be removed. For older sessions, see [Recover session folders](docs/tracking.md#recover-session-folders).
 
 See the [Figma design](https://www.figma.com/design/cROO6M74KCCcDe5ZXMvN5f/Agent-Control-Center?node-id=85-10285) and [interactive Storybook example](http://127.0.0.1:6006/?path=/story/screens-workspace--manage-projects).
 

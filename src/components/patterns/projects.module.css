@@ -15,6 +15,7 @@
 }
 .row,
 .item,
+.folderActions,
 .actions {
   display: flex;
   align-items: center;
@@ -50,8 +51,11 @@
   font: var(--type-code);
   white-space: pre-wrap;
 }
+.folderActions {
+  width: min(272px, 50%);
+}
 .select {
-  width: min(216px, 46%);
+  flex: 1;
 }
 .icon {
   color: var(--color-text-secondary);
@@ -92,7 +96,7 @@
   .folder .details {
     flex: none;
   }
-  .select {
+  .folderActions {
     width: 100%;
   }
   .manager {

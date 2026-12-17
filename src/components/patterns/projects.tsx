@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Ellipsis, Folder } from 'lucide-react';
 import { Button, Dialog, IconButton, Menu, Select, TextField } from '@/components/ui';
 import { isFolderPath, type ProjectAction, type ProjectCatalog } from '@/domain/projects';
@@ -182,11 +182,23 @@ export function ProjectManager({
   revision: number;
   updateProject: UpdateProject;
 }) {
-  const { projects, folders } = catalog;
+  const { projects, folders, hiddenFolders } = catalog;
+  const visible = folders.filter((folder) => !hiddenFolders.has(folder.name));
+  const hidden = folders.filter((folder) => hiddenFolders.has(folder.name));
+  const [expanded, setExpanded] = useState(false);
+  const [folderChange, setFolderChange] =
+    useState<Extract<ProjectAction, { type: 'folderVisibility' }>>();
+  const disclosure = useRef<HTMLButtonElement>(null);
+  const restored = useRef<HTMLButtonElement>(null);
   const [editor, setEditor] = useState<Editor>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<{ section: 'projects' | 'folders'; message: string }>();
   const create = useRef<HTMLButtonElement>(null);
+
+  // Both actions remove the pressed button. Keep keyboard focus in the folder list.
+  useEffect(() => {
+    if (folderChange) (restored.current ?? disclosure.current ?? create.current)?.focus();
+  }, [folderChange]);
 
   async function save(action: ProjectAction) {
     if (pending) return;
@@ -194,9 +206,13 @@ export function ProjectManager({
     setError(undefined);
     try {
       await updateProject(action, revision);
+      if (action.type === 'folderVisibility') {
+        if (action.hidden) setExpanded(false);
+        setFolderChange(action);
+      }
     } catch (reason) {
       setError({
-        section: action.type === 'assign' ? 'folders' : 'projects',
+        section: 'folder' in action ? 'folders' : 'projects',
         message: message(reason),
       });
     } finally {
@@ -276,35 +292,42 @@ export function ProjectManager({
       <section className={s.panel} aria-label="Session folders">
         <h2>Session folders</h2>
         <p>
-          Each rule matches one exact folder path. Sessions without a recorded path stay in Agents.
+          Each rule matches one exact path. Hidden folders keep their project and session history.
         </p>
         {error?.section === 'folders' && <p role="alert">{error.message}</p>}
-        {!folders.length && <p>Folder paths appear when Codex reports a session.</p>}
-        {folders.map(({ name, sessions, project }) => {
+        {!folders.length && <p>No folder paths recorded yet.</p>}
+        {visible.map(({ name, sessions, project }) => {
           const known = isFolderPath(name);
           return (
             <div className={s.item + (known ? ' ' + s.folder : '')} key={name}>
               <div className={s.details}>
                 <code>{name}</code>
-                {(known || sessions > 0) && (
-                  <small>
-                    {count(sessions, 'session')}
-                    {!known && ' · Path unavailable'}
-                  </small>
-                )}
+                {known && <small>{count(sessions, 'session')}</small>}
                 {!known && project && (
                   <small>Old rule for {project} · Inactive until you assign a full path.</small>
                 )}
               </div>
               {known ? (
-                <Select
-                  className={s.select}
-                  label={'Assign ' + name}
-                  options={options}
-                  value={project ?? ''}
-                  isDisabled={pending || !projects.length}
-                  onChange={(to) => save({ type: 'assign', folder: name, project: to || null })}
-                />
+                <div className={s.folderActions}>
+                  <Select
+                    className={s.select}
+                    label={'Assign ' + name}
+                    options={options}
+                    value={project ?? ''}
+                    isDisabled={pending || !projects.length}
+                    onChange={(to) => save({ type: 'assign', folder: name, project: to || null })}
+                  />
+                  <Button
+                    ref={folderChange?.folder === name ? restored : undefined}
+                    variant="ghost"
+                    size="sm"
+                    aria-label={'Hide folder ' + name}
+                    isDisabled={pending}
+                    onPress={() => save({ type: 'folderVisibility', folder: name, hidden: true })}
+                  >
+                    Hide
+                  </Button>
+                </div>
               ) : (
                 project && (
                   <Button
@@ -321,6 +344,39 @@ export function ProjectManager({
             </div>
           );
         })}
+        {hidden.length > 0 && (
+          <div className={s.item}>
+            <Button
+              ref={disclosure}
+              size="sm"
+              variant="ghost"
+              aria-expanded={expanded}
+              onPress={() => setExpanded(!expanded)}
+            >
+              {expanded ? 'Collapse' : 'Show'} hidden folders ({hidden.length})
+            </Button>
+          </div>
+        )}
+        {expanded &&
+          hidden.map(({ name, sessions, project }) => (
+            <div className={s.item} key={name}>
+              <div className={s.details}>
+                <code>{name}</code>
+                <small>
+                  {count(sessions, 'session')} · {project ?? 'Unassigned'}
+                </small>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={'Restore folder ' + name}
+                isDisabled={pending}
+                onPress={() => save({ type: 'folderVisibility', folder: name, hidden: false })}
+              >
+                Restore
+              </Button>
+            </div>
+          ))}
       </section>
       {editor && (
         <ProjectDialog

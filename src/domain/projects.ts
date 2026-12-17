@@ -6,12 +6,13 @@ type Project = {
   aliases: string[];
   folders: string[];
 };
-export type ProjectSettings = { revision: number; projects: Project[] };
+export type ProjectSettings = { revision: number; projects: Project[]; hiddenFolders?: string[] };
 export type ProjectAction =
   | { type: 'create'; name: string }
   | { type: 'rename'; name: string; to: string }
   | { type: 'merge'; name: string; to: string }
   | { type: 'visibility'; name: string; hidden: boolean }
+  | { type: 'folderVisibility'; folder: string; hidden: boolean }
   | { type: 'delete'; name: string }
   | { type: 'assign'; folder: string; project: string | null };
 
@@ -39,20 +40,12 @@ export function isFolderPath(value: string) {
   );
 }
 
-/** Show only as much of the path as needed to distinguish same-named folders. */
-export function folderLabel(path: string, paths: string[]) {
-  if (path === '/') return path;
-  const parts = path.slice(1).split('/');
-  for (let size = 1; size <= parts.length; size++) {
-    const suffix = parts.slice(-size).join('/');
-    if (!paths.some((other) => other !== path && other.endsWith('/' + suffix))) return suffix;
-  }
-  return path;
-}
-
 export function projectCatalog(data: Snapshot) {
   const projects = new Map<string, Project & { assignments: number }>();
   const folders = new Map<string, { name: string; sessions: number; project: string | null }>();
+  const hiddenFolders = new Set(data.projectSettings?.hiddenFolders?.filter(isFolderPath));
+  // An unassigned folder must remain restorable after its last session disappears.
+  for (const name of hiddenFolders) folders.set(name, { name, sessions: 0, project: null });
   for (const project of data.projectSettings?.projects ?? []) {
     projects.set(project.name, { ...project, assignments: 0 });
     for (const name of project.folders)
@@ -64,15 +57,17 @@ export function projectCatalog(data: Snapshot) {
     project.assignments++;
     projects.set(name, project);
   }
-  // Keep old sessions visible without treating their labels as paths.
+  // Skip pathless sessions here so saved rules remain available for removal.
   for (const session of data.sessions) {
-    const name = session.cwd ?? session.project;
+    const name = session.cwd;
+    if (!name || !isFolderPath(name)) continue;
     const folder = folders.get(name) ?? { name, sessions: 0, project: null };
     folder.sessions++;
     folders.set(name, folder);
   }
   return {
     projects: [...projects.values()].sort(byName),
+    hiddenFolders,
     folders: [...folders.values()].sort(
       (a, b) => Number(isFolderPath(b.name)) - Number(isFolderPath(a.name)) || byName(a, b),
     ),
@@ -90,7 +85,7 @@ export class ProjectError extends Error {
 }
 
 export function applyProjectAction(data: Snapshot, action: ProjectAction): ProjectSettings {
-  const { projects, folders } = projectCatalog(data);
+  const { projects, folders, hiddenFolders } = projectCatalog(data);
   // Save only edited projects. An untouched Jira label should disappear if
   // its last issue moves to another project on the next sync.
   const saved = new Map(data.projectSettings?.projects.map((p) => [p.name, p]));
@@ -116,6 +111,11 @@ export function applyProjectAction(data: Snapshot, action: ProjectAction): Proje
 
   if (action.type === 'create') {
     save(blank(available(action.name)));
+  } else if (action.type === 'folderVisibility') {
+    if (!isFolderPath(action.folder))
+      throw new ProjectError('Choose an absolute folder path.', 400);
+    if (action.hidden) hiddenFolders.add(action.folder);
+    else hiddenFolders.delete(action.folder);
   } else if (action.type === 'assign') {
     const { folder, project } = action;
     const from = folders.find((item) => item.name === folder)?.project;
@@ -161,5 +161,9 @@ export function applyProjectAction(data: Snapshot, action: ProjectAction): Proje
       }
     }
   }
-  return { revision: (data.projectSettings?.revision ?? 0) + 1, projects: [...saved.values()] };
+  return {
+    revision: (data.projectSettings?.revision ?? 0) + 1,
+    projects: [...saved.values()],
+    ...(hiddenFolders.size > 0 && { hiddenFolders: [...hiddenFolders].sort() }),
+  };
 }

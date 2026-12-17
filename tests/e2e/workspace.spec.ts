@@ -988,7 +988,7 @@ test('manage projects without losing session or assignment history', async ({ pa
   const assignExample = /Assign \/example\/src/;
   const exampleFolder = page.getByRole('button', { name: assignExample });
   const anotherFolder = page.getByRole('button', { name: /Assign \/another\/src/ });
-  const session = (cwd: string) => {
+  const session = (cwd?: string) => {
     const sessionId = randomUUID();
     db.recordHook({
       id: randomUUID(),
@@ -1001,6 +1001,7 @@ test('manage projects without losing session or assignment history', async ({ pa
   };
   try {
     db.callTool('register_task', { title: 'Original assignment', project: 'studio-tools' });
+    const withoutPath = session();
     const memories = session('/example/memories');
     const exampleAgent = session('/example/src');
     const anotherAgent = session('/another/src');
@@ -1010,13 +1011,18 @@ test('manage projects without losing session or assignment history', async ({ pa
     await expect(nav.getByText('src')).toHaveCount(0);
     await manage.click();
     await expect(page.getByRole('heading', { name: 'Manage projects' })).toBeVisible();
+    const folders = page.getByRole('region', { name: 'Session folders' });
+    await expect(folders.getByText('Local', { exact: true })).toHaveCount(0);
+    await expect(folders.getByText('/example/memories')).toBeVisible();
     await button('New project').click();
     await field.fill('Studio');
     await field.press('Enter');
     await expect(button('Hide Studio')).toBeVisible();
     await select(assignExample, 'studio-tools');
-    await expect(nav.getByTitle('/example/src')).toHaveText('example/src');
-    await expect(nav.getByTitle('/another/src')).toHaveCount(0);
+    await expect(exampleFolder).toHaveText('studio-tools');
+    await expect(nav.getByRole('button', { name: 'studio-tools' })).toBeVisible();
+    await expect(nav.getByRole('listitem')).toHaveCount(0);
+    await expect(nav).not.toContainText('src');
     await expect(anotherFolder).toHaveText('Unassigned');
     await menu('studio-tools', 'Rename');
     await field.fill('Studio tools');
@@ -1030,9 +1036,15 @@ test('manage projects without losing session or assignment history', async ({ pa
     await expect(button('Studio tools')).toHaveCount(0);
     await expect(exampleFolder).toHaveText('Studio');
     await expect(anotherFolder).toHaveText('Unassigned');
+    await page.screenshot({ path: testInfo.outputPath('projects.png'), fullPage: true });
     await button('Project actions for Studio').click();
     await expect(page.getByRole('menuitem', { name: 'Delete…' })).toBeDisabled();
     await page.keyboard.press('Escape');
+    const showHidden = button('Show hidden folders (1)');
+    await button('Hide folder /example/src').click();
+    await expect(showHidden).toHaveAttribute('aria-expanded', 'false');
+    await expect(folders.getByText('/example/src', { exact: true })).toHaveCount(0);
+    await expect(anotherFolder).toHaveText('Unassigned');
     await button('Hide Studio').click();
     await expect(nav.getByText('Studio')).toHaveCount(0);
     await page.reload();
@@ -1044,7 +1056,9 @@ test('manage projects without losing session or assignment history', async ({ pa
     await manage.click();
     await button('Show Studio').click();
     await expect(button('Studio')).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath('projects.png'), fullPage: true });
+    await expect(showHidden).toBeVisible();
+    await expect(exampleFolder).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath('projects-hidden.png'), fullPage: true });
     await button('Studio').click();
     db.callTool('register_task', { title: 'Future assignment', project: 'studio-tools' });
     await expect(
@@ -1074,13 +1088,31 @@ test('manage projects without losing session or assignment history', async ({ pa
     await button('Studio').click();
     await expect(grid.getByText(anotherAgent)).toBeVisible();
     await expect(grid.getByText(memories)).toBeVisible();
+    await expect(grid.getByText(withoutPath)).toBeVisible();
     await button('Use dark mode').click();
     await page.setViewportSize({ width: 390, height: 844 });
     await button('Open navigation').click();
     await page.getByRole('dialog').getByRole('button', { name: 'Manage projects' }).click();
     await expect(page.getByRole('heading', { name: 'Manage projects' })).toBeVisible();
+    await showHidden.click();
+    await expect(button('Collapse hidden folders (1)')).toHaveAttribute('aria-expanded', 'true');
+    const restore = button('Restore folder /example/src');
+    await expect(restore).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath('projects-restore-mobile.png'),
+      fullPage: true,
+    });
+    await restore.click();
     await expect(exampleFolder).toHaveText('Studio');
+    await expect(restore).toHaveCount(0);
+    await expect(folders.getByRole('button', { name: /hidden folders/i })).toHaveCount(0);
     await expect(anotherFolder).toHaveText('Unassigned');
+    await button('Open navigation').click();
+    const mobileProjects = page.getByRole('dialog').getByRole('navigation', { name: 'Projects' });
+    await expect(mobileProjects.getByRole('button', { name: 'Studio' })).toBeVisible();
+    await expect(mobileProjects).not.toContainText('src');
+    await page.keyboard.press('Escape');
+    await expect(mobileProjects).toBeHidden();
     await page.screenshot({
       path: testInfo.outputPath('projects-dark-mobile.png'),
       fullPage: true,

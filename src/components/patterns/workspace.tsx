@@ -34,13 +34,7 @@ import {
   Skeleton,
 } from '@/components/ui';
 import { collect, sessionLabel, type Work } from '@/domain/view';
-import {
-  assignmentProject,
-  folderLabel,
-  isFolderPath,
-  projectCatalog,
-  type ProjectCatalog,
-} from '@/domain/projects';
+import { assignmentProject, projectCatalog, type ProjectCatalog } from '@/domain/projects';
 import type { Workspace as Model } from '@/domain/workspace';
 import { AssignmentDetails, AssignmentList, type LoadHistory } from './assignments';
 import { AddJiraIssueDialog, type AddJiraIssue } from './add-jira-issue';
@@ -94,7 +88,6 @@ function Navigation({
   goto,
   project,
   projects,
-  paths,
   choose,
   count,
 }: {
@@ -102,7 +95,6 @@ function Navigation({
   goto: (v: View) => void;
   project: string;
   projects: ProjectCatalog['projects'];
-  paths: string[];
   choose: (p: string) => void;
   count: number;
 }) {
@@ -141,24 +133,14 @@ function Navigation({
             Manage
           </Button>
         </div>
-        {projects.map(({ name, folders }) => (
-          <div key={name}>
-            <NavigationItem
-              label={name}
-              selected={name === project}
-              icon={Folder}
-              action={() => choose(name === project ? all : name)}
-            />
-            {folders.length > 0 && (
-              <ul aria-label={'Folders in ' + name}>
-                {folders.map((folder) => (
-                  <li key={folder} title={folder}>
-                    {folderLabel(folder, paths)}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+        {projects.map(({ name }) => (
+          <NavigationItem
+            key={name}
+            label={name}
+            selected={name === project}
+            icon={Folder}
+            action={() => choose(name === project ? all : name)}
+          />
         ))}
       </nav>
       <footer>
@@ -424,13 +406,7 @@ export function Workspace({
   const heading = useRef<HTMLHeadingElement>(null);
   const tasks = collect(data);
   const catalog = projectCatalog(data);
-  const paths = catalog.folders.map((folder) => folder.name).filter(isFolderPath);
-  const projects = catalog.projects
-    .filter((p) => !p.hidden)
-    .map((p) => ({
-      ...p,
-      folders: p.folders.filter(isFolderPath),
-    }));
+  const projects = catalog.projects.filter((p) => !p.hidden);
   const filter = projects.find((p) => p.name === project || p.aliases.includes(project));
   const selected = filter?.name ?? all;
   const items = tasks.filter((t) => selected === all || t.project === selected);
@@ -459,9 +435,7 @@ export function Workspace({
     if (view === 'Settings' || view === 'Projects') goto('Overview');
   }
   const navigation = (
-    <Navigation
-      {...{ view, goto, choose, projects, paths, project: selected, count: attention.length }}
-    />
+    <Navigation {...{ view, goto, choose, projects, project: selected, count: attention.length }} />
   );
   const overview = view === 'Overview';
   const status = connected ? 'Live' : 'Reconnecting';
