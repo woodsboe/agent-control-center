@@ -1,5 +1,33 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { example } from '../../src/design/example';
+import { codexDraft } from '../../src/domain/codex-draft';
+
+async function mockEvents(page: Page, sample: ReturnType<typeof example>) {
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(sample) + '\n\n',
+    }),
+  );
+}
+
+// Accept the first copy and block the second without touching the system clipboard.
+async function mockClipboard(page: Page) {
+  await page.addInitScript(() => {
+    const writes: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writes,
+        writeText: async (value: string) => {
+          if (writes.length) throw new DOMException('Clipboard blocked', 'NotAllowedError');
+          writes.push(value);
+        },
+      },
+    });
+  });
+  return () =>
+    page.evaluate(() => (navigator.clipboard as Clipboard & { writes: string[] }).writes);
+}
 
 test('filter outstanding Jira candidates, including completed local work in Assignments', async ({
   page,
@@ -16,12 +44,7 @@ test('filter outstanding Jira candidates, including completed local work in Assi
   deployed.git = { repositories: 1, worktrees: 0 };
   deployed.production = { status: 'deployed', live: 0, total: 1, checkedAt: now };
   for (const run of sample.runs) if (run.taskId === completed.id) run.stage = 'completed';
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(sample) + '\n\n',
-    }),
-  );
+  await mockEvents(page, sample);
   await page.goto('/');
   const label = 'Release candidates awaiting production';
   const filter = page.getByRole('checkbox', { name: label });
@@ -67,12 +90,7 @@ test('distinguish Jira release candidates from production evidence on assignment
   completed.git = { repositories: 1, worktrees: 0 };
   completed.production = { status: 'live', live: 1, total: 1, checkedAt: Date.now() };
   for (const run of sample.runs) if (run.taskId === completed.id) run.stage = 'completed';
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(sample) + '\n\n',
-    }),
-  );
+  await mockEvents(page, sample);
   await page.goto('/');
   const row = (key: string) => page.getByRole('button', { name: new RegExp('^' + key + ' · ') });
   const status = 'Jira · Release Candidate';
@@ -103,6 +121,86 @@ test('distinguish Jira release candidates from production evidence on assignment
   await expect(page.getByRole('dialog').getByRole('link', { name: status })).toBeVisible();
 });
 
+test('a linked Jira session keeps the conversation link and moves draft actions into the menu', async ({
+  page,
+}) => {
+  const sample = example(Date.now());
+  const task = sample.assignments[4];
+  const session = sample.sessions[4];
+  session.state = 'ended';
+  const draft = codexDraft(task)!;
+  const clipboardWrites = await mockClipboard(page);
+  await mockEvents(page, sample);
+  await page.goto('/');
+  await page.getByRole('button', { name: /^VER-204 ·/ }).click();
+  const details = page.getByRole('dialog', { name: 'Assignment details' });
+  const trigger = details.getByRole('button', { name: 'Codex actions' });
+  const menu = page.getByRole('menu', { name: 'Codex actions' });
+  const copy = menu.getByRole('menuitem', { name: 'Copy prompt' });
+  await expect(trigger).toBeVisible();
+  await expect(details.getByRole('button', { name: 'Mark complete' })).toBeVisible();
+  await expect(details.getByRole('link', { name: /Open in Codex/ })).toHaveAttribute(
+    'href',
+    'codex://threads/' + session.threadId,
+  );
+  await expect(details.getByRole('link', { name: /Start in Codex/ })).toHaveCount(0);
+  await expect(details.getByRole('button', { name: 'Copy prompt' })).toHaveCount(0);
+  await expect(details.getByText(/Opens a draft/)).toHaveCount(0);
+
+  await trigger.press('Enter');
+  const start = menu.getByRole('menuitem', { name: 'Start in Codex' });
+  await expect(start).toHaveAttribute('href', draft.href);
+  const prompt = new URL((await start.getAttribute('href'))!).searchParams.get('prompt')!;
+  expect(prompt).toContain(task.jiraKey);
+  expect(prompt).toContain('"task_id":"' + task.id + '"');
+  await expect(copy).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await copy.click();
+  await expect(menu).toBeHidden();
+  await expect.poll(clipboardWrites).toEqual([prompt]);
+  await expect(details.getByText('Prompt copied.', { exact: true })).toBeVisible();
+
+  await page.setViewportSize({ width: 360, height: 800 });
+  await trigger.click();
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  await copy.click();
+  const fallback = details.getByRole('region', { name: 'Codex prompt' });
+  await expect(fallback).toHaveText(prompt, { useInnerText: true });
+  expect(await details.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await details.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(fallback).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+test('a registration alone keeps inline Jira actions and standalone sessions have no draft actions', async ({
+  page,
+}) => {
+  const sample = example(Date.now());
+  const registration = sample.runs[4];
+  registration.stage = 'registered';
+  registration.sessionId = undefined;
+  await mockEvents(page, sample);
+  await page.goto('/');
+  await page.getByRole('button', { name: /^VER-204 ·/ }).click();
+  const details = page.getByRole('dialog', { name: 'Assignment details' });
+  const trigger = details.getByRole('button', { name: 'Codex actions' });
+  const start = details.getByRole('link', { name: /Start in Codex/ });
+  const copy = details.getByRole('button', { name: 'Copy prompt' });
+  await expect(start).toBeVisible();
+  await expect(copy).toBeVisible();
+  await expect(trigger).toHaveCount(0);
+  await details.getByRole('button', { name: 'Close dialog' }).click();
+  await page.getByRole('button', { name: /^Standalone .*Audit component accessibility/ }).click();
+  await expect(details.getByRole('link', { name: /Open in Codex/ })).toBeVisible();
+  await expect(trigger).toHaveCount(0);
+  await expect(start).toHaveCount(0);
+  await expect(copy).toHaveCount(0);
+});
+
 test('add a Jira issue with Enter, reopen it by key and keep one local assignment', async ({
   page,
 }) => {
@@ -113,26 +211,9 @@ test('add a Jira issue with Enter, reopen it by key and keep one local assignmen
   const issue = task.jira!;
   issue.summary += ' & sort Ø + #1';
   sample.runs = sample.runs.filter((r) => r.taskId !== task.id);
-  // Capture the fallback locally without reading or writing the system clipboard.
-  await page.addInitScript(() => {
-    const writes: string[] = [];
-    Object.defineProperty(navigator, 'clipboard', {
-      value: {
-        writes,
-        writeText: async (value: string) => {
-          if (writes.length) throw new DOMException('Clipboard blocked', 'NotAllowedError');
-          writes.push(value);
-        },
-      },
-    });
-  });
+  const clipboardWrites = await mockClipboard(page);
   // Keep the browser test independent of the user's Keychain and Jira site.
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(sample) + '\n\n',
-    }),
-  );
+  await mockEvents(page, sample);
   const requests: string[] = [];
   await page.route('**/api/jira/issues', async (route) => {
     requests.push(route.request().postDataJSON().issue);
@@ -167,8 +248,6 @@ test('add a Jira issue with Enter, reopen it by key and keep one local assignmen
   for (const text of [issue.key, issue.summary, issue.url, 'register_task', 'task_id', task.id]) {
     expect(prompt).toContain(text);
   }
-  const clipboardWrites = () =>
-    page.evaluate(() => (navigator.clipboard as Clipboard & { writes: string[] }).writes);
   expect(await clipboardWrites()).toEqual([]);
   await details.getByRole('button', { name: 'Copy prompt' }).click();
   await expect.poll(clipboardWrites).toEqual([prompt]);

@@ -24,6 +24,8 @@
 
 .item {
   display: flex;
+  color: inherit;
+  text-decoration: none;
   overflow-wrap: anywhere;
   align-items: center;
   gap: var(--spacing-xs);

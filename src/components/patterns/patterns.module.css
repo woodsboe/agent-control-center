@@ -4,6 +4,7 @@
 .filters,
 .runHead,
 .between,
+.assignmentHeader,
 .who,
 .noAgent,
 .waiting,
@@ -241,6 +242,13 @@
 .details {
   gap: var(--spacing-md);
   padding-top: var(--spacing-md);
+}
+.assignmentHeader {
+  flex-wrap: wrap;
+}
+.assignmentHeader > code {
+  flex: 1;
+  min-width: 0;
 }
 .details h2,
 .details h3 {

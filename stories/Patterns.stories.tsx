@@ -1,9 +1,10 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { useState } from 'react';
-import { fn, expect, within, userEvent } from 'storybook/test';
+import { fn, expect, screen, within, userEvent } from 'storybook/test';
 import { completeExample, example, referenceTime } from '@/design/example';
 import { figmaDesign } from '@/design/figma';
 import { exampleDeveloperTools } from '@/design/repositories';
+import { codexDraft } from '@/domain/codex-draft';
 import { collect, filterWork, initialFilter, executionStates } from '@/domain/view';
 import {
   AssignmentDetails as Details,
@@ -285,5 +286,42 @@ export const AssignmentDetails: Story = {
         )}
       </>
     );
+  },
+};
+
+export const LinkedConversation: Story = {
+  ...AssignmentDetails,
+  parameters: pattern(
+    'LinkedConversation',
+    'Each linked session keeps its own Open in Codex link. The header menu offers a new draft for the same assignment.',
+  ),
+  play: async ({ canvas }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Inspect assignment' }));
+    const details = within(await screen.findByRole('dialog', { name: 'Assignment details' }));
+    await expect(details.getByRole('button', { name: 'Codex actions' })).toBeVisible();
+    await expect(details.getAllByRole('link', { name: /Open in Codex/ })).toHaveLength(2);
+    await expect(details.queryByText('Copy prompt')).not.toBeInTheDocument();
+    await expect(details.queryByText(/Opens a draft/)).not.toBeInTheDocument();
+  },
+};
+
+export const CodexActionsMenu: Story = {
+  ...AssignmentDetails,
+  parameters: {
+    design: [
+      { ...figmaDesign('CodexActionsMenu'), name: 'Menu' },
+      { ...figmaDesign('CodexPromptCopied'), name: 'Prompt copied' },
+      { ...figmaDesign('CodexManualCopy'), name: 'Manual copy' },
+    ],
+  },
+  play: async ({ canvas }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Inspect assignment' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Codex actions' }));
+    const menu = within(await screen.findByRole('menu', { name: 'Codex actions' }));
+    await expect(menu.getByRole('menuitem', { name: 'Start in Codex' })).toHaveAttribute(
+      'href',
+      codexDraft(task)!.href,
+    );
+    await expect(menu.getByRole('menuitem', { name: 'Copy prompt' })).toBeVisible();
   },
 };

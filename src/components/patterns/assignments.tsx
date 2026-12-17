@@ -205,7 +205,7 @@ export function AssignmentRow({
             <span className={s.stage}>
               {task.complete ? 'Completed' : main && label(main.stage)}
               {canStart ? (
-                <StartInCodex task={task} compact />
+                <StartInCodex task={task} variant="compact" />
               ) : (
                 main && <StatusIndicator state={main.agent?.state ?? 'unknown'} />
               )}
@@ -307,6 +307,7 @@ export function AssignmentDetails({
 }) {
   const issue = task.jira,
     pending = data.attention.filter((a) => a.taskId === task.id);
+  const hasLinkedSession = task.agentCount > 0;
   const links = data.deliverables.filter((d) => task.contributions.some((r) => r.id === d.runId));
   // The live feed is capped across all assignments. Use it as an invalidation
   // signal and query the selected assignment's own window of retained history.
@@ -337,11 +338,14 @@ export function AssignmentDetails({
       }}
     >
       <div className={s.details}>
-        <div className={s.between}>
+        <div className={s.assignmentHeader}>
           <code>
             {issue?.key ?? task.jiraKey ?? 'Standalone'} / {task.project}
           </code>
           <AssignmentCompletion task={task} completeAssignment={completeAssignment} />
+          {task.jiraKey && hasLinkedSession && (
+            <StartInCodex key={task.id} task={task} variant="menu" />
+          )}
         </div>
         <h2>{task.title}</h2>
         {issue && (
@@ -357,7 +361,7 @@ export function AssignmentDetails({
             </span>
           </div>
         )}
-        {task.jiraKey && <StartInCodex task={task} />}
+        {task.jiraKey && !hasLinkedSession && <StartInCodex key={task.id} task={task} />}
         <Tabs
           label="Assignment information"
           items={[

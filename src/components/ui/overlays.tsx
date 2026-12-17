@@ -84,7 +84,13 @@ export function Popover({ label, trigger, children, className = '' }: PopoverPro
 export interface MenuProps {
   label: string;
   trigger: ReactElement;
-  items: readonly { id: string; label: string; icon?: ReactNode; isDisabled?: boolean }[];
+  items: readonly {
+    id: string;
+    label: string;
+    href?: string;
+    icon?: ReactNode;
+    isDisabled?: boolean;
+  }[];
   onAction: (id: string) => void;
   className?: string;
 }
@@ -105,6 +111,7 @@ export function Menu({ label, trigger, items, onAction, className = '' }: MenuPr
             <MenuItem
               className={styles.item}
               id={item.id}
+              href={item.href}
               textValue={item.label}
               isDisabled={item.isDisabled}
             >

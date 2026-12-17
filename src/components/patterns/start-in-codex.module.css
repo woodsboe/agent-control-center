@@ -8,10 +8,31 @@
   gap: var(--spacing-xs);
   flex-wrap: wrap;
 }
-.launch p {
+.launch p,
+.feedback p {
   margin: 0;
   color: var(--color-text-secondary);
   font: var(--type-small);
+}
+.feedback {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: 0 0 100%;
+  min-width: 0;
+}
+/* Keep the live region mounted without adding space before the title. */
+.feedback:has(p:empty) {
+  position: absolute;
+}
+.feedback p {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+.feedback .prompt {
+  grid-column: 1 / -1;
 }
 .prompt {
   margin: 0;

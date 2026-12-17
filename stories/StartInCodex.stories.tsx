@@ -14,7 +14,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'Open a draft for a Jira assignment. The desktop app lets the user choose a project and review the prompt before sending. Copy prompt offers a fallback when a browser blocks app links.',
+          'Open a draft for a Jira assignment. After a session links, the header menu keeps Start in Codex and Copy prompt available. Use Open in Codex on a run to return to its conversation.',
       },
     },
   },
@@ -23,7 +23,12 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const IssueDetails: Story = {
-  parameters: { design: figmaDesign('StartInCodexDraft') },
+  parameters: {
+    design: [
+      { ...figmaDesign('UnlinkedJiraIssue'), name: 'Before linking' },
+      { ...figmaDesign('StartInCodexDraft'), name: 'Draft actions' },
+    ],
+  },
   play: async ({ canvas }) => {
     const link = canvas.getByRole('link', { name: /Start in Codex · MON-142/ });
     const prompt = new URL(link.getAttribute('href')!).searchParams.get('prompt');
@@ -33,7 +38,7 @@ export const IssueDetails: Story = {
   },
 };
 export const AssignmentRow: Story = {
-  args: { compact: true },
+  args: { variant: 'compact' },
   parameters: { design: figmaDesign('LinkButtonCompact') },
 };
 export const KeyOnly: Story = { args: { task: { ...task, jira: undefined } } };
